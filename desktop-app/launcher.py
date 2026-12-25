@@ -48,6 +48,17 @@ def _start_embedded_server() -> None:
         time.sleep(0.1)
 
 
+def _open_linux_gtk_window() -> bool:
+    if sys.platform != "linux":
+        return False
+    gtk_script = Path(__file__).resolve().parent / "gtk_window.py"
+    sys_py = "/usr/bin/python3"
+    if Path(sys_py).exists() and gtk_script.exists():
+        res = subprocess.run([sys_py, str(gtk_script), APP_URL, APP_TITLE])
+        return res.returncode == 0
+    return False
+
+
 def _open_app_mode_fallback() -> bool:
     candidates = [
         "msedge",
@@ -69,6 +80,12 @@ def _open_app_mode_fallback() -> bool:
             ])
             proc.wait()
             return True
+    if _open_linux_gtk_window():
+        return True
+    ff = shutil.which("firefox")
+    if ff:
+        subprocess.Popen([ff, "--new-window", APP_URL])
+        return True
     return False
 
 
