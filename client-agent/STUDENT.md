@@ -4,6 +4,15 @@ Bu kılavuz, kullanıcı hesabıyla çalışan **Öğrenci 1.2** sürümünü an
 
 Öğrenci okul numarası ve 10, 40 veya 80 dakikalık süreyle oturum ister. Onaydan sonra sağ üstteki panel kalan süreyi gösterir. Paneli PC adından sürükleyebilir, küçültebilir, süre uzatma veya USB yazma izni isteyebilirsiniz. Nöbetçi duyuruları ayrı pencerede görünür.
 
+## Altı bilgisayarı teslim alma
+
+[Altı masa kontrol listesini](Alti-Masa-Kontrol.html) indirip aynı bilgisayarda tarayıcıyla açın. İnternet gerektirmez. Beş ortak kontrol, her masa için 12 kontrol ve dört toplu deneme olmak üzere 81 kutu vardır. İşaretler tarayıcıda yerel olarak tutulur ve cihazlar arasında eşitlenmez. Sonuçları **Yazdır / PDF** ile saklayın. Parola, anahtar veya öğrenci bilgilerini notlara yazmayın.
+
+1. Kurulumun ardından her makinenin kendi diskinden açıldığını ve öğrenci hesabının standart kullanıcı olduğunu doğrulayın. Ortak yönetici parolalarını ve varsayılan sunucu anahtarlarını gerçek kullanım öncesinde değiştirin.
+2. Her bilgisayarda `C:\ProgramData\AksuKutuphane\install.log` dosyasını inceleyin. Günlük yoksa ilk açılış betiğinin çalıştığını varsaymayın. Word ve Excel'i açıp deneme belgesi kaydedin. Kurulum betiği öğrenci uygulamasını kendisi kurmuyor.
+3. Önce PC-01 üzerinde aşağıdaki bağlantıyı gerçek sunucuyla ve örnek öğrenci verileriyle deneyin. Ardından PC-02 ile PC-06 arasındaki masaları kendi kimlikleriyle bağlayın. Panelde PC-07 ve PC-08 kullanılmıyorsa çevrimdışı görünebilir.
+4. Altı masa birlikte çalışırken tek masayı duraklatın. Diğer beş oturum devam etmeli. Aynı masada öğrenci değiştirip önceki öğrencinin süre veya USB talebinin reddedildiğini kontrol edin. Paneldeki USB onayı tek başına Windows yazma politikasını doğrulamaz.
+
 ## Hızlı deneme
 
 Windows paketini açtıysanız `AksuOgrenci.exe` dosyasına çift tıklayıp **Demo aç** seçeneğini kullanın. Sunucuya bağlanmak için PC kimliğini seçin, **Sunucu ara** ile bulunan adresleri inceleyin veya adresi elle girin. Nöbetçiyle adresi doğruladıktan sonra bağlantı anahtarını girip **Bağlan** seçeneğine basın. Uygulama anahtarı diske kaydetmez. Şifresiz ağ seçeneği yalnızca izole testler içindir.
