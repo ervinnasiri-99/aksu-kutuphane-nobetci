@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="tr"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aksu • İki masa pilotu</title>
+<style>
+*{box-sizing:border-box}body{max-width:850px;margin:24px auto;padding:0 18px;font:16px/1.45 'Segoe UI',sans-serif;background:#f1f6f8;color:#192f43}
+header,section{background:white;border-radius:16px;padding:20px 24px;margin:12px 0}
+header{background:#102633;color:white}small{color:#75e1dc;font-weight:700;letter-spacing:2px}
+select,button{font:inherit;padding:6px 11px;border:1px solid #83a8b2;border-radius:8px;background:white;color:#152c39}
+button{cursor:pointer;float:right}h1{font-size:26px;margin:5px 0}h2{font-size:18px;margin:0 0 6px}p{margin:8px 0}
+input{height:21px;width:21px;accent-color:#087961;flex-shrink:0}label{display:flex;align-items:flex-start;gap:10px;padding:7px 0;cursor:pointer}label:has(:checked){color:#147561}
+progress{width:100%;accent-color:#18ae95}#warn{color:#ffdc91}strong{color:#007b6e}
+@media print{body{margin:0;padding:0;background:white;font-size:10pt}button,progress{display:none}header,section{background:white;color:black;padding:6px;margin:0;break-inside:avoid}h1{font-size:16pt}h2{font-size:13pt}input{width:14px;height:14px}label{padding:4px 0}#warn,small{color:black}}
+</style>
+<header><button onclick="window.print()">Yazdır / PDF</button><small>AKSU · SAHA KONTROLÜ</small><h1>İki masa pilotu</h1>
+<p>PC-01 ve PC-02 çalışma bilgisayarlarıdır. Bu liste hiçbir bilgisayara komut göndermez.</p>
+<p>Kaynak <select id="src" aria-label="Kaynak"></select> → Hedef <select id="dst" aria-label="Hedef"></select></p>
+<div id="status" aria-live="polite"></div><progress id="bar"></progress><div id="warn"></div></header>
+<main id="steps"></main>
+<p>Yalnızca sahada doğruladığınız maddeleri işaretleyin. Kayıtlar bu tarayıcıda masa çiftine göre tutulur. Sonucu PDF olarak saklayın. Bir hata olursa sonraki adıma geçmeyin.</p>
+<script>
+const $=id=>document.getElementById(id)
+const source=$('src'),target=$('dst')
+for(let i=3;i<=8;i++)for(const s of [source,target])s.add(new Option('PC-0'+i,'PC-0'+i))
+target.selectedIndex=1
+function render(){
+ const a=source.value,b=target.value,key='aksu.pilot.v1.'+a+'.'+b
+ $('steps').replaceChildren();$('warn').textContent=''
+ if(a===b){$('status').textContent='Farklı iki masa seçin.';$('bar').value=0;return}
+ const groups=[
+ ['1 · Hazırlık',[
+ 'İki masada kurulum ve aktarımlar bitti. Açık belgeler kaydedildi. İki cihaz da boş ve panelde ayrı ayrı çevrimiçi. Demo kapalı.',
+ a+' üzerinden örnek okul numarasıyla 10 dakika isteyin. Panelden onaylayın. Yalnız '+a+' açıldı ve sayaç başladı.']],
+ ['2 · Bağlantı ve açılış',[
+ 'Yalnız '+a+' üzerinde, yerinde erişim varken ağı kısa süre ayırın. Bağlantı kaybı algılandığında öğrenci bilgileri kayboldu. '+b+' etkilenmedi.',
+ 'Ağı geri bağlayın. Tekrar oturum istemeden aynı öğrenci ve sunucudaki kalan süre döndü.',
+ 'Yalnız '+a+' cihazını yerinde yeniden başlatın. İstemcinin kendiliğinden açılıp açılmadığını kontrol edin. Gerekirse elle açın. Etkin oturum geri geldi veya süresi dolmuşsa giriş ekranı göründü.']],
+ ['3 · USB onayı',[
+ 'Süre dolduysa örnek oturumu yenileyin. Hızlı kontrol için '+a+' panelindeki USB düğmesini kullanın. 15 dakikalık sayaç göründü. Aynı düğmeyle erken kapatınca gösterge kayboldu.',
+ 'Otomatik bitişi ayrıca deneyin. 40 dakikalık oturumda panel düğmesiyle 15 dakikalık izin verin. Süre sonunda kendiliğinden kapandı. Erken kapatma bu adım yerine geçmez.']],
+ ['4 · Oturumu taşı',[
+ a+' üzerinden ek süre ve USB talebi gönderin. İki talebi de beklemede bırakın. Panelde PC Taşı (Roaming) ile boş '+b+' masasını seçin.',
+ a+' giriş ekranında. '+b+' aynı öğrenciyle kalan süreyi devraldı. Eski talepler kapandı ve USB onayı aktarılmadı.',
+ b+' üzerinden yeni süre talebi gönderin. Panelde doğru masaya geldi. Talebi reddedin ve örnek oturumu bitirin. İki masada da önceki öğrenci bilgileri görünmüyor.']]]
+ let saved=[],boxes=[]
+ function warn(){$('warn').textContent='Tarayıcı kaydı kullanılamıyor. PDF alın.'}
+ try{saved=JSON.parse(localStorage.getItem(key)||'[]');if(!Array.isArray(saved))saved=[]}catch{warn()}
+ function update(){
+ const done=boxes.filter(x=>x.checked).length
+ $('bar').max=boxes.length;$('bar').value=done;$('status').textContent=done+' / '+boxes.length+' adım doğrulandı'
+ try{localStorage.setItem(key,JSON.stringify(boxes.map(x=>x.checked)))}catch{warn()}
+ }
+ for(const [title,items] of groups){
+ const section=document.createElement('section'),head=document.createElement('h2');head.textContent=title;section.append(head)
+ for(const text of items){
+ const label=document.createElement('label'),box=document.createElement('input')
+ box.type='checkbox';box.checked=saved[boxes.length]===true;boxes.push(box);box.onchange=update
+ label.append(box,text);section.append(label)}
+ $('steps').append(section)}
+ update()
+}
+source.onchange=target.onchange=render;render()
+</script></html>
