@@ -107,7 +107,8 @@ def test_denied_stops_retrying(backend):
         client.stopped.set()
 
 
-def test_approval_lifecycle(backend):
+@pytest.fixture
+def live_student(backend):
     api, url, secret = backend
     client = Client("PC-01", url, secret)
     thread = Thread(target=client.run, daemon=True)
@@ -122,7 +123,7 @@ def test_approval_lifecycle(backend):
             client.locked = s.status != "active"
         return data
 
-    def resolve(request, decision="approved"):
+    def submit(request):
         s.track(request, time.monotonic())
         outbox.put(request)
         assert receive("sent") == request["type"]
@@ -138,37 +139,91 @@ def test_approval_lifecycle(backend):
         assert notes and notes[0]["type"] == request["type"]
         if s.session_id is not None:
             assert notes[0]["payload"]["session_id"] == s.session_id
-        api.post(
-            f"notifications/{notes[0]['id']}/resolve",
-            json={"decision": decision, "duration_minutes": 15},
-        ).raise_for_status()
-        response = receive("message")
-        assert request["type"] not in s.pending
-        return response
+        return notes[0]["id"]
 
     try:
         outbox = receive("online")
         receive("message")
         receive("message")  # server sends another snapshot after register
         assert s.status == "locked" and s.rules
-        request = s.request("session_request", student_no="0001")
-        result = resolve(request, "rejected")
-        assert result["request_id"] == request["request_id"]
-        assert result["decision"] == "rejected" and s.status == "locked"
-        resolve(s.request("session_request", student_no="0001", minutes=10))
-        assert s.status == "active" and 590 <= s.seconds <= 600
-        resolve(s.request("extend_request", reason="Deneme", minutes=40))
-        assert 2980 <= s.seconds <= 3000
-        resolve(s.request("usb_write_request", reason="Deneme", drive="E:"))
-        assert s.usb_approved
-        for expected in ("paused", "active"):
-            api.post("pcs/PC-01/session/pause").raise_for_status()
-            receive("message")
-            assert s.status == expected
-            assert 860 < s.usb_until - time.monotonic() <= 900
-        api.post("pcs/PC-01/session/end", json={"close_apps": False}).raise_for_status()
-        receive("message")
-        assert s.status == "locked" and not s.usb_approved
+        yield api, s, receive, submit
     finally:
         client.stopped.set()
         thread.join(3)
+
+
+def test_approval_lifecycle(live_student):
+    api, s, receive, submit = live_student
+
+    def resolve(request, decision="approved"):
+        note_id = submit(request)
+        api.post(
+            f"notifications/{note_id}/resolve",
+            json={"decision": decision, "duration_minutes": 15},
+        ).raise_for_status()
+        response = receive("message")
+        assert request["type"] not in s.pending
+        return response
+
+    request = s.request("session_request", student_no="0001")
+    result = resolve(request, "rejected")
+    assert result["request_id"] == request["request_id"]
+    assert result["decision"] == "rejected" and s.status == "locked"
+    resolve(s.request("session_request", student_no="0001", minutes=10))
+    assert s.status == "active" and 590 <= s.seconds <= 600
+    resolve(s.request("extend_request", reason="Deneme", minutes=40))
+    assert 2980 <= s.seconds <= 3000
+    resolve(s.request("usb_write_request", reason="Deneme", drive="E:"))
+    assert s.usb_approved
+    for expected in ("paused", "active"):
+        api.post("pcs/PC-01/session/pause").raise_for_status()
+        receive("message")
+        assert s.status == expected
+        assert 860 < s.usb_until - time.monotonic() <= 900
+    api.post("pcs/PC-01/session/end", json={"close_apps": False}).raise_for_status()
+    receive("message")
+    assert s.status == "locked" and not s.usb_approved
+
+
+@pytest.mark.parametrize("kind", ["extend_request", "usb_write_request"])
+def test_old_request_rejected_after_student_change(live_student, kind):
+    api, session, receive, submit = live_student
+
+    def start(number):
+        api.post(
+            "pcs/PC-01/session/start",
+            json={
+                "student_no": number,
+                "student_name": f"Test {number}",
+                "duration_minutes": 10,
+            },
+        ).raise_for_status()
+        snapshot = receive("message")
+        assert snapshot["student_no"] == number and session.status == "active"
+        return session.session_id
+
+    first = start("0001")
+    note_id = submit(session.request(kind, reason="Test", drive="E:"))
+    api.post("pcs/PC-01/session/end", json={"close_apps": False}).raise_for_status()
+    assert receive("message")["type"] == "session_end"
+    second = start("0002")
+    assert second != first
+    before = session.seconds
+
+    response = api.post(
+        f"notifications/{note_id}/resolve", json={"decision": "approved"}
+    )
+    assert response.status_code == 409
+    rejected = (
+        api.get("notifications?status=rejected")
+        .raise_for_status()
+        .json()["notifications"]
+    )
+    assert any(
+        note["id"] == note_id and note["status"] == "rejected" for note in rejected
+    )
+    pcs = api.get("pcs").raise_for_status().json()["pcs"]
+    pc = next(item for item in pcs if item["pc_id"] == "PC-01")
+    assert pc["session"]["id"] == second
+    assert 0 < pc["session"]["remaining_seconds"] <= before
+    assert not pc["usb_write_enabled"] and pc["usb_write_until"] is None

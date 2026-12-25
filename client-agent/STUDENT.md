@@ -48,7 +48,7 @@ Süre çubuğu istemcinin o bağlantıda gördüğü ilk süreye ve ek sürelere
 
 Her talebin ayrı bir kimliği vardır. Aynı türdeki talebi yeniden göndermek için 30 saniye beklenir. Ret gelirse gerekçe gösterilir ve öğrenci hemen tekrar talep oluşturabilir. Panel küçültülmüşse sonuç geldiğinde açılır. Oturum sayacı son 5 dakikada sarıya, son 1 dakikada kırmızıya döner. Süreli USB onayı ayrı bir sayaçla gösterilir. Saat dilimi içermeyen sunucu tarihleri için bilgisayarlarda aynı yerel saati kullanın.
 
-Uzatma ve USB talepleri etkin oturum kimli?iyle g?nderilir. Sunucu sonradan farkl? bir oturum bildirirse istemci kuyrukta kalan eski talepleri g?ndermez. Daha ?nce teslim edilmi? taleplerin onay s?ras?nda sunucuda da do?rulanmas? gerekir.
+Uzatma ve USB talepleri etkin oturum kimliğiyle gönderilir. Oturum değişirse istemci kuyrukta kalan eski talepleri göndermez. Sunucu `95b2389` sürümünden itibaren, onay sırasında talepteki `session_id` etkin oturumla eşleşmezse talebi reddeder ve HTTP 409 döndürür.
 
 ## Kapsam
 
