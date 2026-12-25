@@ -1,0 +1,409 @@
+"""Student window. All Tk operations stay on the main thread."""
+
+import queue
+import time
+import tkinter as tk
+from tkinter import font
+
+from .session import DURATIONS, Session, clean
+
+BG, CARD, FIELD = "#0b0e11", "#151c23", "#212d37"
+INK, MUTED, CYAN, AMBER = "#f1f7fa", "#a6b9c7", "#27cee7", "#ffcb79"
+
+
+def label(parent, text, size=11, color=INK, bold=False, **options):
+    return tk.Label(
+        parent,
+        text=text,
+        bg=parent["bg"],
+        fg=color,
+        justify="left",
+        font=("Segoe UI", size, "bold" if bold else "normal"),
+        **options,
+    )
+
+
+def button(parent, text, command, primary=False):
+    return tk.Button(
+        parent,
+        text=text,
+        command=command,
+        cursor="hand2",
+        bd=0,
+        padx=12,
+        pady=8,
+        font=("Segoe UI", 10, "bold"),
+        bg=CYAN if primary else FIELD,
+        fg=BG if primary else INK,
+        activebackground=INK,
+        activeforeground=BG,
+        disabledforeground="#748896",
+        relief="flat",
+    )
+
+
+def entry(parent, caption, value=""):
+    label(parent, caption, 10, MUTED).pack(anchor="w", pady=(10, 4))
+    field = tk.Entry(
+        parent,
+        bg=FIELD,
+        fg=INK,
+        insertbackground=CYAN,
+        relief="flat",
+        font=("Segoe UI", 13),
+        width=16,
+        highlightthickness=1,
+        highlightbackground=FIELD,
+        highlightcolor=CYAN,
+    )
+    field.pack(fill="x", ipady=6)
+    field.insert(0, value)
+    return field
+
+
+class Window:
+    def __init__(self, root, pc, client):
+        self.root, self.pc, self.client = root, pc, client
+        self.display = "Tektur" if "Tektur" in font.families(root) else "Segoe UI"
+        self.session = Session()
+        self.outbox = None
+        self.mini = False
+        self.form = None
+        self.cooldown = 0
+        self.feedback = tk.StringVar(root)
+        self.timer = tk.StringVar(root)
+        self.notice = None
+        root.title(f"Aksu Kütüphane  •  {pc}")
+        root.configure(bg=BG)
+        root.bind("<Escape>", lambda _: root.destroy())
+        self.render()
+        self.poll()
+
+    def render(self):
+        r, s = self.root, self.session
+        for child in r.winfo_children():
+            if not isinstance(child, tk.Toplevel):
+                child.destroy()
+        if s.status == "active":
+            self.widget()
+            return
+        r.overrideredirect(False)
+        r.attributes("-topmost", False)
+        r.attributes("-fullscreen", True)
+        header = tk.Frame(r, bg=BG)
+        header.pack(fill="x", padx=38, pady=25)
+        label(header, "✈   AKSU   /   KÜTÜPHANE", 14, CYAN, True).pack(side="left")
+        status = (
+            "DEMO"
+            if not self.client
+            else ("ÇEVRİMİÇİ" if self.outbox else "BAĞLANIYOR")
+        )
+        button(header, "Çıkış", r.destroy).pack(side="right", padx=(18, 0))
+        label(header, f"●   {status}     /     {self.pc}", 11, MUTED, True).pack(
+            side="right"
+        )
+        panel = tk.Frame(r, bg=BG)
+        panel.place(relx=0.5, rely=0.51, anchor="center")
+        info = tk.Frame(panel, bg=BG)
+        info.pack(side="left", padx=(0, 50))
+        label(info, "AKSU UÇAK BAKIM TEKNOLOJİLERİ MTAL", 10, CYAN, True).pack(
+            anchor="w"
+        )
+        title = "Oturum beklemede" if s.status == "paused" else "Hoş geldiniz"
+        tk.Label(info, text=title, font=(self.display, 28, "bold"), bg=BG, fg=INK).pack(
+            anchor="w", pady=(4, 24)
+        )
+        label(info, "Kütüphane kuralları", 12, INK, True).pack(anchor="w", pady=(0, 8))
+        rules = tk.Text(
+            info,
+            bg=BG,
+            fg=MUTED,
+            font=("Segoe UI", 11),
+            width=44,
+            height=10,
+            wrap="word",
+            spacing3=9,
+            bd=0,
+            highlightthickness=0,
+        )
+        rules.pack(side="left")
+        scroll = tk.Scrollbar(info, command=rules.yview)
+        rules.configure(yscrollcommand=scroll.set)
+        rules.insert(
+            "1.0",
+            "\n".join(
+                f"{i:02}   {rule}"
+                for i, rule in enumerate(
+                    s.rules
+                    or (
+                        "Bilgisayarı ders, araştırma ve ödev için kullanın.",
+                        "Sessiz çalışın ve diğer öğrencilere saygılı olun.",
+                        "Süreniz bitmeden dosyalarınızı kaydedin.",
+                    ),
+                    1,
+                )
+            ),
+        )
+        rules.configure(state="disabled")
+        scroll.pack(side="left", fill="y")
+        card = tk.Frame(panel, bg=CARD, padx=28, pady=25)
+        card.pack(side="left")
+        if s.status == "paused":
+            label(card, "KALAN SÜRE", 10, CYAN, True).pack(anchor="w")
+            label(card, "", 26, bold=True, textvariable=self.timer).pack(anchor="w")
+            label(card, "Devam etmek için nöbetçiye başvurun.", 11, MUTED).pack(pady=12)
+        else:
+            label(card, "Oturum iste", 18, bold=True).pack(anchor="w")
+            self.number = entry(card, "Okul numarası")
+            self.durations(card)
+            self.submit = button(card, "Oturum iste    →", self.login, True)
+            self.submit.pack(fill="x", pady=(16, 6))
+            self.number.bind("<Return>", lambda _: self.login())
+            self.number.focus_set()
+        self.feedback_label(card)
+        label(r, "Oturum taleplerini nöbetçi onaylar.", 10, MUTED).pack(
+            side="bottom", pady=22
+        )
+
+    def durations(self, parent):
+        self.minutes = tk.IntVar(parent, 40)
+        row = tk.Frame(parent, bg=parent["bg"])
+        row.pack(fill="x", pady=(12, 0))
+        for n in DURATIONS:
+            tk.Radiobutton(
+                row,
+                text=f"{n} dk",
+                variable=self.minutes,
+                value=n,
+                indicatoron=False,
+                font=("Segoe UI", 10, "bold"),
+                fg=INK,
+                bg=FIELD,
+                selectcolor="#08687a",
+                activebackground="#08687a",
+                activeforeground=INK,
+                relief="flat",
+                pady=6,
+                padx=8,
+                bd=0,
+            ).pack(side="left", expand=True, fill="x", padx=2)
+
+    def feedback_label(self, parent):
+        label(
+            parent,
+            "",
+            10,
+            AMBER,
+            textvariable=self.feedback,
+            wraplength=275,
+            width=34,
+            height=2,
+            anchor="w",
+        ).pack(fill="x", pady=(5, 0))
+
+    def widget(self):
+        r = self.root
+        r.attributes("-fullscreen", False)
+        r.overrideredirect(True)
+        r.attributes("-topmost", True)
+        box = tk.Frame(
+            r,
+            bg=CARD,
+            padx=14,
+            pady=10,
+            highlightbackground=FIELD,
+            highlightthickness=1,
+        )
+        box.pack(fill="both", expand=True)
+        bar = tk.Frame(box, bg=CARD)
+        bar.pack(fill="x")
+        handle = label(bar, f"⠿  {self.pc}", 10, CYAN, True, cursor="fleur")
+        handle.pack(side="left")
+        handle.bind(
+            "<ButtonPress-1>",
+            lambda e: setattr(
+                self, "offset", (e.x_root - r.winfo_x(), e.y_root - r.winfo_y())
+            ),
+        )
+        handle.bind(
+            "<B1-Motion>",
+            lambda e: self.position(
+                e.x_root - self.offset[0], e.y_root - self.offset[1]
+            ),
+        )
+        label(bar, "", 16, bold=True, textvariable=self.timer).pack(
+            side="left", padx=14
+        )
+        button(bar, "+" if self.mini else "−", self.toggle).pack(side="right")
+        if not self.mini:
+            button(bar, "×", r.destroy).pack(side="right", padx=4)
+        if not self.mini:
+            label(box, self.session.student or "Aktif oturum", 11, wraplength=270).pack(
+                anchor="w", pady=6
+            )
+            row = tk.Frame(box, bg=CARD)
+            row.pack(fill="x")
+            if not self.session.unlimited:
+                button(
+                    row, "Süre iste", lambda: self.open_form("extend_request"), True
+                ).pack(side="left")
+            if self.session.usb_approved:
+                label(row, "USB onaylandı", 10, CYAN).pack(side="right")
+            else:
+                button(
+                    row, "USB izni iste", lambda: self.open_form("usb_write_request")
+                ).pack(side="right")
+            if self.form:
+                if self.form == "extend_request":
+                    self.durations(box)
+                else:
+                    self.drive = entry(box, "USB sürücüsü", "E:")
+                self.reason = entry(box, "Gerekçe")
+                self.reason.focus_set()
+                button(box, "Gönder", self.send_form, True).pack(fill="x", pady=(8, 0))
+            self.feedback_label(box)
+            if not self.client:
+                button(
+                    box, "Demoyu bitir", lambda: self.message({"type": "session_end"})
+                ).pack(fill="x")
+        r.update_idletasks()
+        r.geometry(f"{box.winfo_reqwidth()}x{box.winfo_reqheight()}")
+        self.position(*getattr(self, "pos", (r.winfo_screenwidth(), 20)))
+
+    def position(self, x, y):
+        r = self.root
+        self.pos = (
+            max(0, min(x, r.winfo_screenwidth() - r.winfo_reqwidth() - 12)),
+            max(0, min(y, r.winfo_screenheight() - r.winfo_reqheight() - 50)),
+        )
+        r.geometry(f"+{self.pos[0]}+{self.pos[1]}")
+
+    def toggle(self):
+        self.mini = not self.mini
+        self.form = None
+        self.render()
+
+    def open_form(self, kind):
+        self.form = None if self.form == kind else kind
+        self.render()
+
+    def login(self):
+        if self.send(
+            "session_request", student_no=self.number.get(), minutes=self.minutes.get()
+        ):
+            self.number.delete(0, "end")
+
+    def send_form(self):
+        data = (
+            {"minutes": self.minutes.get()}
+            if self.form == "extend_request"
+            else {"drive": self.drive.get()}
+        )
+        if self.send(self.form, reason=self.reason.get(), **data):
+            self.form = None
+            self.render()
+
+    def send(self, kind, **fields):
+        now = time.monotonic()
+        try:
+            msg = self.session.request(kind, **fields)
+        except ValueError as exc:
+            self.feedback.set(str(exc))
+            return False
+        if not self.client:
+            self.root.after(200, self.demo, msg)
+            return True
+        if not self.outbox:
+            self.feedback.set("Sunucuya bağlanılıyor…")
+            return False
+        if now < self.cooldown or self.outbox.full():
+            self.feedback.set("Yeniden göndermek için biraz bekleyin.")
+            return False
+        self.outbox.put_nowait(msg)
+        self.cooldown = now + 10
+        self.feedback.set("Gönderiliyor…")
+        return True
+
+    def demo(self, msg):
+        s = self.session
+        if msg["type"] == "usb_write_request":
+            self.message(
+                {"type": "usb_write_grant", "enabled": True, "duration_minutes": 15}
+            )
+        else:
+            seconds = s.remaining(time.monotonic()) + msg["requested_minutes"] * 60
+            self.message(
+                {
+                    "type": "session_state",
+                    "status": "active",
+                    "student_name": "Demo Öğrenci",
+                    "session_id": 1,
+                    "remaining_seconds": seconds,
+                    "usb_write_enabled": s.usb_approved,
+                }
+            )
+
+    def announce(self, msg):
+        if self.notice and self.notice.winfo_exists():
+            self.notice.destroy()
+        self.notice = win = tk.Toplevel(self.root, bg=CARD, padx=24, pady=18)
+        win.title("Kütüphane duyurusu")
+        win.attributes("-topmost", True)
+        color = CYAN if msg.get("level") == "info" else AMBER
+        label(
+            win,
+            clean(msg.get("title"), 80) or "Duyuru",
+            15,
+            color,
+            True,
+            wraplength=450,
+        ).pack(anchor="w")
+        label(win, clean(msg.get("body"), 600), 12, wraplength=450).pack(pady=14)
+        button(win, "Tamam", win.destroy, True).pack(fill="x")
+        if msg.get("sound") is True:
+            win.bell()
+
+    def message(self, msg):
+        if msg.get("type") == "show_message":
+            self.announce(msg)
+            return
+        before = (self.session.status, self.session.session_id)
+        feedback = self.session.apply(msg, time.monotonic())
+        self.feedback.set(feedback)
+        if before != (self.session.status, self.session.session_id):
+            self.mini = False
+            self.cooldown = 0
+            if self.notice and self.notice.winfo_exists():
+                self.notice.destroy()
+        if msg.get("type") == "usb_write_grant":
+            self.mini = False
+        self.form = None
+        self.render()
+
+    def poll(self):
+        if self.client:
+            for _ in range(32):
+                try:
+                    event, data = self.client.events.get_nowait()
+                except queue.Empty:
+                    break
+                if event == "online":
+                    self.outbox = data
+                elif event == "offline":
+                    self.outbox = None
+                    self.message({"type": "session_end", "reason": data})
+                elif event == "sent":
+                    self.feedback.set("Talep gönderildi. Nöbetçi onayı bekleniyor.")
+                else:
+                    self.message(data)
+        now = time.monotonic()
+        was_approved = self.session.usb_approved
+        expired = self.session.tick(now)
+        if expired:
+            self.message({"type": "session_end", "reason": expired})
+        elif was_approved != self.session.usb_approved:
+            self.render()
+        if self.client:
+            self.client.locked = self.session.status != "active"
+        self.timer.set(self.session.clock(now))
+        self.root.after(150, self.poll)
