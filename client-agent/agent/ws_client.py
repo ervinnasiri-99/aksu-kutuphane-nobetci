@@ -6,10 +6,10 @@ import queue
 import socket
 import threading
 import time
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 
 import psutil
-from websockets.exceptions import WebSocketException
+from websockets.exceptions import InvalidStatus, WebSocketException
 from websockets.sync.client import connect
 
 from . import VERSION
@@ -18,7 +18,7 @@ HEARTBEAT = 5
 PATH = "/ws/agent/{pc_id}"
 
 
-def endpoint(server, pc_id, token, allow_insecure=False):
+def endpoint(server, pc_id, allow_insecure=False):
     url = urlsplit(server)
     if (
         url.scheme not in ("ws", "wss")
@@ -38,14 +38,7 @@ def endpoint(server, pc_id, token, allow_insecure=False):
         raise ValueError(
             "Yerel test dışında wss:// kullanın veya --allow-insecure ile riski kabul edin."
         )
-    if not token:
-        raise ValueError("AKSU_AGENT_SECRET tanımlanmalı.")
-    return (
-        server.rstrip("/")
-        + PATH.format(pc_id=pc_id)
-        + "?"
-        + urlencode({"token": token})
-    )
+    return server.rstrip("/") + PATH.format(pc_id=pc_id)
 
 
 def discover(pc_id, target=("255.255.255.255", 50999), timeout=2):
@@ -78,7 +71,12 @@ def discover(pc_id, target=("255.255.255.255", 50999), timeout=2):
 
 
 class Client:
-    def __init__(self, pc_id, url):
+    def __init__(self, pc_id, url, token):
+        if not token or not token.isascii() or not token.isprintable() or " " in token:
+            raise ValueError(
+                "AKSU_AGENT_SECRET boşluksuz, yazdırılabilir ASCII olmalı."
+            )
+        self._authorization = f"Bearer {token}"
         self.pc_id = pc_id
         self.url = url
         self.events = queue.Queue(maxsize=128)
@@ -148,6 +146,7 @@ class Client:
                 self.emit("online", outbox)
             if kind in (
                 "session_state",
+                "request_result",
                 "session_end",
                 "usb_write_grant",
                 "show_message",
@@ -181,6 +180,7 @@ class Client:
             try:
                 with connect(
                     self.url,
+                    additional_headers={"Authorization": self._authorization},
                     proxy=None,
                     open_timeout=5,
                     close_timeout=1,
@@ -189,8 +189,14 @@ class Client:
                     max_size=65536,
                 ) as ws:
                     self.exchange(ws)
+            except InvalidStatus as exc:
+                if exc.response.status_code in (401, 403):
+                    self.emit(
+                        "denied", "Erişim reddedildi. Bağlantı anahtarını kontrol edin."
+                    )
+                    return
+                self.emit("offline", "Sunucu hazır değil. Yeniden deneniyor…")
             except (OSError, WebSocketException, ValueError):
-                # Exceptions can include the token-bearing URI.
                 self.emit("offline", "Bağlantı kesildi. Yeniden deneniyor…")
             if time.monotonic() - start > 30:
                 delay = 1

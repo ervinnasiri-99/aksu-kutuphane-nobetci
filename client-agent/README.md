@@ -4,6 +4,8 @@
 
 ## Hızlı deneme
 
+Windows paketini açtıysanız `AksuOgrenci.exe` dosyasına çift tıklayıp **Demo aç** seçeneğini kullanın. Sunucuya bağlanmak için PC kimliğini seçin, **Sunucu ara** ile bulunan adresleri inceleyin veya adresi elle girin. Nöbetçiyle adresi doğruladıktan sonra bağlantı anahtarını girip **Bağlan** seçeneğine basın. Uygulama anahtarı diske kaydetmez. Şifresiz ağ seçeneği yalnızca izole testler içindir.
+
 Windows 11 ve Tk içeren Python 3.11+ ile `client-agent` klasöründe PowerShell kullanın.
 
 ```powershell
@@ -15,6 +17,10 @@ py -3.12 -m venv .venv
 Demoda örnek olarak `1234` girin. Talepler bilgisayarda otomatik onaylanır. Ağ bağlantısı kurulmaz. **Demoyu bitir** ile başlangıca dönün. **Esc** uygulamadan çıkar.
 
 ## Sunucuya bağlanma
+
+İstemci 1.1, sunucunun `94240cf` güncellemesini gerektirir. Bağlantı anahtarı WebSocket açılışında `Authorization: Bearer` başlığında iletilir. Erişim reddedilirse otomatik denemeler durur. Başlangıçta bağlantı ekranında anahtarı düzeltip yeniden deneyebilirsiniz. Kaynak koddan bu ekranı açmak için `python -m agent --setup` kullanın.
+
+### Ortam değişkenleriyle başlatma
 
 1. Her bilgisayara `PC-01` ile `PC-08` arasında ayrı bir kimlik verin.
 2. İsterseniz sunucu adaylarını listeleyin. UDP keşfi yanıt veren makinenin kimliğini doğrulamaz. Nöbetçiyle adresi doğruladıktan sonra bağlantı adresini ayarlayın.
@@ -32,6 +38,10 @@ $env:AKSU_AGENT_SECRET = [System.Net.NetworkCredential]::new('', (Read-Host 'Sun
 
 İstemci her 5 saniyede oturum ekranının durumunu ve CPU / RAM kullanımını gönderir. Bağlantı kesilince öğrenci bilgileri ekrandan kalkar. İstemci 1–30 saniye aralıklarla yeniden bağlanır ve sunucudan güncel durumu alır. Eski talepler otomatik tekrarlanmaz.
 
+### Talep ve süre göstergeleri
+
+Her talebin ayrı bir kimliği vardır. Aynı türdeki talebi yeniden göndermek için 30 saniye beklenir. Ret gelirse gerekçe gösterilir ve öğrenci hemen tekrar talep oluşturabilir. Panel küçültülmüşse sonuç geldiğinde açılır. Oturum sayacı son 5 dakikada sarıya, son 1 dakikada kırmızıya döner. Süreli USB onayı ayrı bir sayaçla gösterilir. Saat dilimi içermeyen sunucu tarihleri için bilgisayarlarda aynı yerel saati kullanın.
+
 ## Kapsam
 
 Bu sürüm kullanıcı oturumunda çalışır. Tam ekran arayüzden çıkılabilir. Windows oturumunu kilitlemez. USB izni sunucu onayını gösterir, Windows yazma politikasını değiştirmez. Windows servisi, müdahale alarmı, ekran aktarımı, işlem ve dosya yönetimi veya uzaktan kapatma içermez. Dağıtım öncesi [entegrasyon notlarını](PROTOCOL_NOTES.md) ve [protokolü](../docs/PROTOCOL.md) inceleyin.
@@ -47,4 +57,4 @@ Bu sürüm kullanıcı oturumunda çalışır. Tam ekran arayüzden çıkılabil
 
 Testler geçici bir SQLite veritabanı, yerel FastAPI sunucusu ve sahte WebSocket sunucusu kullanır. Sunucu bağımlılıkları yoksa entegrasyon testi, grafik oturumu yoksa Tk testi atlanabilir.
 
-`dist\AksuOgrenci` klasörünü içindeki `_internal` ile birlikte taşıyın. `AksuOgrenci.exe` parametresiz açıldığında `AKSU_SERVER` tanımlıysa yukarıdaki ortam ayarlarını kullanır. Aksi halde demo başlar. `--check` pencereleri göstermeden yükleme ve oturum geçişlerini sınar. Derleme çıktıları Git'e eklenmez.
+`dist\AksuOgrenci` klasörünü içindeki `_internal` ile birlikte taşıyın. `AksuOgrenci.exe` parametresiz açıldığında üç ortam değişkeni de tanımlıysa otomatik bağlanır. Aksi halde bağlantı ekranı açılır. `--check` pencereleri göstermeden yükleme ve oturum geçişlerini sınar. Derleme çıktıları Git'e eklenmez.

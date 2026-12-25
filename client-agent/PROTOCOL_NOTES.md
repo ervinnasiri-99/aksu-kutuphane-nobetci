@@ -1,10 +1,15 @@
 # Antigravity için entegrasyon notları
 
-`e5df58b` sürümündeki FastAPI sunucusuyla yapılan yerel testte oturum talebi, uzatma, USB onayı, duraklatma, devam ve bitiş çalıştı. Üretime geçmeden önce şu konuları ele alalım.
+## İstemci 1.1 ve sunucu 94240cf
 
-- **Kimlik doğrulama.** `server/app/main.py` içindeki `ws_agent` boş token'ı kabul ediyor. Her bağlantıda zorunlu doğrulama, cihaz bazında kimlik bilgisi, kayıtlı PC kontrolü ve TLS gerekli. Mevcut sorgu parametresi sunucu veya proxy erişim günlüklerine yazılabilir. Geçişte günlükleri maskeleyelim ve kimlik bilgisini yetkilendirme başlığına taşıyalım.
-- **Gizlilik.** `server/app/ws_hub.py` içinde `session_state` ile yönetici PIN'i de gönderiliyor. İstemci bunu kullanmıyor. Gönderimi kaldıralım. Varsayılan hesapları ve ortak anahtarı değiştirelim.
-- **Talep sonucu.** Nöbetçi reddettiğinde öğrenciye sonuç dönmüyor. Her talep için `request_id` ve ilgili istemciye `request_result` (kimlik, karar, açıklama) öneriyorum. Şimdilik istemci yalnızca gönderim ve sunucu durumunu gösterir.
-- **USB.** `usb_write_grant` bir onay bildirimi. Windows ilkesinin uygulandığını kanıtlamaz. Panelde bu ayrımı gösterelim. Yeniden bağlantıda kalan izin süresi için `usb_write_until` eklenebilir.
-- **Durum ve komutlar.** `power_cmd.lock` yalnızca yerel oturum ekranına döndürür. Yeniden bağlantıda sunucudaki etkin oturum tekrar açılabilir. Kalıcı duraklatma için oturumun durumunu sunucuda güncelleyelim. `delivered` yalnızca teslimi gösteriyor. Desteklenmeyen işlemler için istemci `cmd_result.ok=false` döndürür. Panelde cihaz yeteneklerine göre komutlar gizlenebilir.
-- **Kütüphane kuralları.** Sunucunun varsayılan metni USB kısıtlaması ve otomatik alarm vaat ediyor. Bu özellikler bu uygulamada yok. Sahada etkin ilkelerle uyumlu metin kullanın.
+- İstemci bağlantıda `Authorization: Bearer` kullanıyor. Sunucu boş anahtarı reddediyor ve istemciye yönetici PIN'i göndermiyor. İstemci HTTP 401/403 alırsa otomatik yeniden bağlanmayı durduruyor.
+- İstemci her oturum, ek süre ve USB talebine `request_id` ekliyor. `request_result` yalnızca bekleyen kimlik ve talep türü eşleşirse gösteriliyor. Sunucu onayları hâlâ `session_state` ve `usb_write_grant` ile bildiriyor.
+- İstemci `usb_write_until` değerini yeniden bağlantı ve duraklatma sonrasında kullanıyor. Saat dilimi yoksa yerel saat kabul ediliyor.
+- Nöbetçi kilitlediğinde sunucu etkin oturumu duraklatıyor. Devam ettirmek için oturumu devam ettirme eylemini kullanın. `power_cmd.unlock` tek başına yeni bir oturum başlatmıyor.
+
+## Açık noktalar
+
+1. Onay ve iptallerde de `request_result` gönderilirse aynı türdeki eski talepler ayırt edilebilir. Sunucu eski talepleri oturum ya da öğrenci değişince geçersiz kılmalı. İstemci yerel takibi oturum bittiğinde veya bağlantı kesildiğinde sıfırlıyor.
+2. Sunucu zaman damgalarında saat dilimi belirtmek farklı saat dilimindeki makineler için faydalı olur.
+3. Üretimde TLS, cihaz bazında anahtar ve kayıtlı PC kontrolü önerilir. Geriye dönük sorgu parametresi desteği kaldırılana kadar erişim günlüklerinde anahtarları maskeleyin.
+4. Panelde USB onayı ile Windows politikasının uygulanmasını ayrı gösterelim. Bu istemci yalnızca onayı gösteriyor. Windows ilkeleri, ekran aktarımı, uygulama kapatma ve dosya temizliği bu sürümde yok. Kütüphane kurallarındaki USB ve otomatik alarm ifadelerini sahadaki özelliklerle eşleştirin.

@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta, timezone
+
 import pytest
 
 from agent.session import Session
@@ -83,3 +85,46 @@ def test_bad_time_locks(value):
     s = Session()
     s.apply(active(remaining_seconds=value), 10)
     assert s.status == "locked"
+
+
+def test_rejection_must_match_latest_request_and_type():
+    s = Session()
+    first = s.request("session_request", student_no="01")
+    s.track(first, 0)
+    s.apply({"type": "session_state", "status": "locked"}, 1)
+    second = s.request("session_request", student_no="02")
+    with pytest.raises(ValueError):
+        s.track(second, 15)
+    s.track(second, 31)
+    result = {
+        "type": "request_result",
+        "request_type": "session_request",
+        "decision": "rejected",
+        "reason": "Salon dolu.",
+        "request_id": first["request_id"],
+    }
+    assert not s.apply(result, 32)
+    result["request_id"] = second["request_id"]
+    assert not s.apply({**result, "request_type": "extend_request"}, 32)
+    assert "Salon dolu" in s.apply(result, 33)
+    assert not s.apply(result, 34)
+    s.track(s.request("session_request", student_no="03"), 35)
+    s.apply({"type": "session_end"}, 36)
+    assert not s.pending
+
+
+@pytest.mark.parametrize("zone", [None, UTC, timezone(timedelta(hours=3))])
+def test_usb_snapshot_clock(zone):
+    s = Session()
+    end = datetime.now(zone) + timedelta(seconds=90)
+    s.apply(active(usb_write_enabled=True, usb_write_until=end.isoformat()), 5)
+    assert s.usb_clock(5) == "USB  01:30"
+    s.tick(96)
+    assert not s.usb_approved and not s.usb_clock(96)
+
+
+@pytest.mark.parametrize("until", ["bad", 30, "2001-01-01T00:00:00"])
+def test_invalid_or_old_approval(until):
+    s = Session()
+    s.apply(active(usb_write_enabled=True, usb_write_until=until), 10)
+    assert not s.usb_approved

@@ -11,10 +11,7 @@ from agent.ws_client import Client, discover, endpoint
 
 
 def test_address():
-    assert (
-        endpoint("wss://example.org/", "PC-01", "a?&")
-        == "wss://example.org/ws/agent/PC-01?token=a%3F%26"
-    )
+    assert endpoint("wss://example.org/", "PC-01") == "wss://example.org/ws/agent/PC-01"
     for address in (
         "ws://example.org",
         "wss://user@host",
@@ -22,9 +19,13 @@ def test_address():
         "wss://host/path",
     ):
         with pytest.raises(ValueError):
-            endpoint(address, "PC-01", "key")
+            endpoint(address, "PC-01")
+
+
+@pytest.mark.parametrize("token", [None, "", " ", "abc\r\nTest: x", "öğrenci"])
+def test_invalid_token(token):
     with pytest.raises(ValueError):
-        endpoint("ws://localhost", "PC-01", "")
+        Client("PC-01", endpoint("ws://localhost", "PC-01"), token)
 
 
 def test_discover():
@@ -56,6 +57,7 @@ def test_websocket_reconnect(monkeypatch):
     packets = queue.Queue()
 
     def handle(ws):
+        assert ws.request.headers["Authorization"] == "Bearer key"
         packets.put((ws.request.path, json.loads(ws.recv(timeout=3))))
         ws.send("bad json")
         ws.send('{"type":"session_state","status":"locked"}')
@@ -65,13 +67,13 @@ def test_websocket_reconnect(monkeypatch):
 
     with serve(handle, "127.0.0.1", 0) as server:
         port = server.socket.getsockname()[1]
-        client = Client("PC-02", endpoint(f"ws://127.0.0.1:{port}", "PC-02", "key"))
+        client = Client("PC-02", endpoint(f"ws://127.0.0.1:{port}", "PC-02"), "key")
         Thread(target=server.serve_forever, daemon=True).start()
         thread = Thread(target=client.run, daemon=True)
         thread.start()
         try:
             path, hello = packets.get(timeout=4)
-            assert path == "/ws/agent/PC-02?token=key" and hello["type"] == "register"
+            assert path == "/ws/agent/PC-02" and hello["type"] == "register"
             event, outbox = client.events.get(timeout=3)
             assert event == "online"
             outbox.put({"type": "session_request", "student_no": "001"})

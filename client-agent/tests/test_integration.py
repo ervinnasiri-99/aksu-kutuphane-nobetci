@@ -12,6 +12,7 @@ from threading import Thread
 import pytest
 
 from agent.session import Session
+from agent.setup_ui import Setup
 from agent.ws_client import Client, endpoint
 
 httpx = pytest.importorskip("httpx")
@@ -67,15 +68,48 @@ def backend(tmp_path):
             api.headers["Authorization"] = (
                 "Bearer " + login.raise_for_status().json()["token"]
             )
-            yield api, endpoint(f"ws://127.0.0.1:{port}", "PC-01", secret)
+            yield api, endpoint(f"ws://127.0.0.1:{port}", "PC-01"), secret
     finally:
         proc.terminate()
         proc.wait(timeout=5)
 
 
+def test_setup_connects_with_real_backend(backend, root):
+    _, url, secret = backend
+    setup = Setup(root, "PC-01", url.split("/ws/")[0])
+    try:
+        setup.secret.insert(0, secret)
+        setup.connect()
+        assert not setup.secret.get()
+        timer = root.after(6000, setup.cancel)
+        root.wait_window(setup)
+        root.after_cancel(timer)
+        assert setup.result
+        pc, client, outbox = setup.result
+        assert pc == "PC-01" and outbox.empty()
+        assert client.events.get(timeout=2)[1]["status"] == "locked"
+    finally:
+        if setup.client:
+            setup.client.stopped.set()
+
+
+def test_denied_stops_retrying(backend):
+    _, url, _ = backend
+    client = Client("PC-01", url, "invalid-test-value")
+    thread = Thread(target=client.run, daemon=True)
+    thread.start()
+    try:
+        event, reason = client.events.get(timeout=5)
+        assert event == "denied" and "invalid-test-value" not in reason
+        thread.join(2)
+        assert not thread.is_alive()
+    finally:
+        client.stopped.set()
+
+
 def test_approval_lifecycle(backend):
-    api, url = backend
-    client = Client("PC-01", url)
+    api, url, secret = backend
+    client = Client("PC-01", url, secret)
     thread = Thread(target=client.run, daemon=True)
     thread.start()
     s = Session()
@@ -88,7 +122,8 @@ def test_approval_lifecycle(backend):
             client.locked = s.status != "active"
         return data
 
-    def approve(request):
+    def resolve(request, decision="approved"):
+        s.track(request, time.monotonic())
         outbox.put(request)
         assert receive("sent") == request["type"]
         for _ in range(50):
@@ -103,25 +138,32 @@ def test_approval_lifecycle(backend):
         assert notes and notes[0]["type"] == request["type"]
         api.post(
             f"notifications/{notes[0]['id']}/resolve",
-            json={"decision": "approved", "duration_minutes": 15},
+            json={"decision": decision, "duration_minutes": 15},
         ).raise_for_status()
-        receive("message")
+        response = receive("message")
+        assert request["type"] not in s.pending
+        return response
 
     try:
         outbox = receive("online")
         receive("message")
         receive("message")  # server sends another snapshot after register
         assert s.status == "locked" and s.rules
-        approve(s.request("session_request", student_no="0001", minutes=10))
+        request = s.request("session_request", student_no="0001")
+        result = resolve(request, "rejected")
+        assert result["request_id"] == request["request_id"]
+        assert result["decision"] == "rejected" and s.status == "locked"
+        resolve(s.request("session_request", student_no="0001", minutes=10))
         assert s.status == "active" and 590 <= s.seconds <= 600
-        approve(s.request("extend_request", reason="Deneme", minutes=40))
+        resolve(s.request("extend_request", reason="Deneme", minutes=40))
         assert 2980 <= s.seconds <= 3000
-        approve(s.request("usb_write_request", reason="Deneme", drive="E:"))
+        resolve(s.request("usb_write_request", reason="Deneme", drive="E:"))
         assert s.usb_approved
         for expected in ("paused", "active"):
             api.post("pcs/PC-01/session/pause").raise_for_status()
             receive("message")
             assert s.status == expected
+            assert 860 < s.usb_until - time.monotonic() <= 900
         api.post("pcs/PC-01/session/end", json={"close_apps": False}).raise_for_status()
         receive("message")
         assert s.status == "locked" and not s.usb_approved

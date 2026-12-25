@@ -2,9 +2,16 @@
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
+from uuid import uuid4
 
 DURATIONS = (10, 40, 80)
+REQUEST_NAMES = {
+    "session_request": "Oturum",
+    "extend_request": "Süre uzatma",
+    "usb_write_request": "USB yazma izni",
+}
 
 
 def clean(value, limit=120):
@@ -26,6 +33,36 @@ class Session:
     usb_approved: bool = False
     usb_until: float | None = None
     rules: tuple[str, ...] = ()
+    pending: dict[str, tuple[str, float]] = field(default_factory=dict)
+
+    def track(self, request, now):
+        kind = request["type"]
+        previous = self.pending.get(kind)
+        if previous and now - previous[1] < 30:
+            raise ValueError(f"{REQUEST_NAMES[kind]} talebiniz zaten iletildi.")
+        request["request_id"] = uuid4().hex
+        self.pending[kind] = (request["request_id"], now)
+
+    def result(self, msg):
+        kind = msg.get("request_type")
+        if not isinstance(kind, str) or kind not in self.pending:
+            return ""
+        if self.pending[kind][0] != msg.get("request_id"):
+            return ""
+        decision = msg.get("decision")
+        if decision not in ("approved", "rejected", "dismissed"):
+            return ""
+        del self.pending[kind]
+        default = "Onaylandı." if decision == "approved" else "Onaylanmadı."
+        return f"{REQUEST_NAMES[kind]} • {clean(msg.get('reason'), 64) or default}"
+
+    def usb_clock(self, now):
+        if not self.usb_approved:
+            return ""
+        if self.usb_until is None:
+            return "USB onaylandı"
+        minutes, seconds = divmod(max(0, math.ceil(self.usb_until - now)), 60)
+        return f"USB  {minutes:02}:{seconds:02}"
 
     def remaining(self, now):
         elapsed = max(0, now - self.since) if self.status == "active" else 0
@@ -39,6 +76,7 @@ class Session:
         return f"{hours:02}:{minutes:02}:{seconds:02}"
 
     def reset(self):
+        self.pending.clear()
         self.status = "locked"
         self.session_id = None
         self.student = ""
@@ -59,6 +97,8 @@ class Session:
 
     def apply(self, msg, now):
         kind = msg.get("type")
+        if kind == "request_result":
+            return self.result(msg)
         if kind == "session_end":
             self.reset()
             return clean(msg.get("reason")) or "Oturum sonlandırıldı."
@@ -68,11 +108,22 @@ class Session:
                 self.rules = tuple(clean(r, 250) for r in rules[:20] if clean(r))
             status = msg.get("status")
             sid = msg.get("session_id")
+            if status == "locked" and self.status == "locked":
+                return ""
             if status not in ("active", "paused") or type(sid) is not int or sid <= 0:
                 self.reset()
                 return ""
+            feedback = ""
             if sid != self.session_id:
+                if "session_request" in self.pending:
+                    feedback = "Oturumunuz başladı."
                 self.reset()
+            elif "extend_request" in self.pending and (
+                msg.get("unlimited") is True
+                or duration(msg.get("remaining_seconds")) > self.remaining(now) + 5
+            ):
+                del self.pending["extend_request"]
+                feedback = "Oturum süreniz uzatıldı."
             self.session_id = sid
             self.status = status
             self.student = clean(msg.get("student_name"), 48)
@@ -82,8 +133,23 @@ class Session:
             self.usb_approved = msg.get("usb_write_enabled") is True
             if not self.usb_approved:
                 self.usb_until = None
-            return self.tick(now)
+            elif "usb_write_until" in msg:
+                until = msg["usb_write_until"]
+                self.usb_until = None
+                if until is not None:
+                    try:
+                        end = datetime.fromisoformat(until)
+                        # Server timestamps without an offset use the school's local time.
+                        self.usb_until = (
+                            now + (end - datetime.now(end.tzinfo)).total_seconds()
+                        )
+                    except (TypeError, ValueError, OverflowError):
+                        self.usb_approved = False
+            if self.usb_approved:
+                self.pending.pop("usb_write_request", None)
+            return self.tick(now) or feedback
         if kind == "usb_write_grant" and self.session_id is not None:
+            self.pending.pop("usb_write_request", None)
             minutes = duration(msg.get("duration_minutes"))
             self.usb_approved = msg.get("enabled") is True
             self.usb_until = (

@@ -5,7 +5,7 @@ import time
 import tkinter as tk
 from tkinter import font
 
-from .session import DURATIONS, Session, clean
+from .session import DURATIONS, REQUEST_NAMES, Session, clean
 
 BG, CARD, FIELD = "#0b0e11", "#151c23", "#212d37"
 INK, MUTED, CYAN, AMBER = "#f1f7fa", "#a6b9c7", "#27cee7", "#ffcb79"
@@ -62,16 +62,18 @@ def entry(parent, caption, value=""):
 
 
 class Window:
-    def __init__(self, root, pc, client):
+    def __init__(self, root, pc, client, outbox=None):
         self.root, self.pc, self.client = root, pc, client
         self.display = "Tektur" if "Tektur" in font.families(root) else "Segoe UI"
         self.session = Session()
-        self.outbox = None
+        self.outbox = outbox
         self.mini = False
         self.form = None
-        self.cooldown = 0
+        self.denied = False
         self.feedback = tk.StringVar(root)
         self.timer = tk.StringVar(root)
+        self.usb_timer = tk.StringVar(root)
+        self.countdown = None
         self.notice = None
         root.title(f"Aksu Kütüphane  •  {pc}")
         root.configure(bg=BG)
@@ -81,23 +83,25 @@ class Window:
 
     def render(self):
         r, s = self.root, self.session
+        self.countdown = None
         for child in r.winfo_children():
             if not isinstance(child, tk.Toplevel):
                 child.destroy()
         if s.status == "active":
             self.widget()
             return
-        r.overrideredirect(False)
-        r.attributes("-topmost", False)
-        r.attributes("-fullscreen", True)
+        if not r.attributes("-fullscreen"):
+            r.overrideredirect(False)
+            r.attributes("-topmost", False)
+            r.attributes("-fullscreen", True)
         header = tk.Frame(r, bg=BG)
         header.pack(fill="x", padx=38, pady=25)
         label(header, "✈   AKSU   /   KÜTÜPHANE", 14, CYAN, True).pack(side="left")
-        status = (
-            "DEMO"
-            if not self.client
-            else ("ÇEVRİMİÇİ" if self.outbox else "BAĞLANIYOR")
-        )
+        status = "ÇEVRİMİÇİ" if self.outbox else "BAĞLANIYOR"
+        if not self.client:
+            status = "DEMO"
+        elif self.denied:
+            status = "ERİŞİM REDDEDİLDİ"
         button(header, "Çıkış", r.destroy).pack(side="right", padx=(18, 0))
         label(header, f"●   {status}     /     {self.pc}", 11, MUTED, True).pack(
             side="right"
@@ -157,6 +161,8 @@ class Window:
             self.number = entry(card, "Okul numarası")
             self.durations(card)
             self.submit = button(card, "Oturum iste    →", self.login, True)
+            if self.client and not self.outbox:
+                self.submit.configure(state="disabled")
             self.submit.pack(fill="x", pady=(16, 6))
             self.number.bind("<Return>", lambda _: self.login())
             self.number.focus_set()
@@ -197,15 +203,16 @@ class Window:
             textvariable=self.feedback,
             wraplength=275,
             width=34,
-            height=2,
+            height=3,
             anchor="w",
         ).pack(fill="x", pady=(5, 0))
 
     def widget(self):
         r = self.root
-        r.attributes("-fullscreen", False)
-        r.overrideredirect(True)
-        r.attributes("-topmost", True)
+        if r.attributes("-fullscreen") or not r.overrideredirect():
+            r.attributes("-fullscreen", False)
+            r.overrideredirect(True)
+            r.attributes("-topmost", True)
         box = tk.Frame(
             r,
             bg=CARD,
@@ -231,13 +238,12 @@ class Window:
                 e.x_root - self.offset[0], e.y_root - self.offset[1]
             ),
         )
-        label(bar, "", 16, bold=True, textvariable=self.timer).pack(
-            side="left", padx=14
-        )
+        self.countdown = label(bar, "", 16, bold=True, textvariable=self.timer, width=9)
+        self.countdown.pack(side="left", padx=10)
+        self.update_clock(time.monotonic())
         button(bar, "+" if self.mini else "−", self.toggle).pack(side="right")
         if not self.mini:
             button(bar, "×", r.destroy).pack(side="right", padx=4)
-        if not self.mini:
             label(box, self.session.student or "Aktif oturum", 11, wraplength=270).pack(
                 anchor="w", pady=6
             )
@@ -248,7 +254,9 @@ class Window:
                     row, "Süre iste", lambda: self.open_form("extend_request"), True
                 ).pack(side="left")
             if self.session.usb_approved:
-                label(row, "USB onaylandı", 10, CYAN).pack(side="right")
+                label(row, "", 10, CYAN, True, textvariable=self.usb_timer).pack(
+                    side="right"
+                )
             else:
                 button(
                     row, "USB izni iste", lambda: self.open_form("usb_write_request")
@@ -314,13 +322,18 @@ class Window:
             self.root.after(200, self.demo, msg)
             return True
         if not self.outbox:
-            self.feedback.set("Sunucuya bağlanılıyor…")
+            if not self.denied:
+                self.feedback.set("Sunucuya bağlanılıyor…")
             return False
-        if now < self.cooldown or self.outbox.full():
+        if self.outbox.full():
             self.feedback.set("Yeniden göndermek için biraz bekleyin.")
             return False
+        try:
+            self.session.track(msg, now)
+        except ValueError as exc:
+            self.feedback.set(str(exc))
+            return False
         self.outbox.put_nowait(msg)
-        self.cooldown = now + 10
         self.feedback.set("Gönderiliyor…")
         return True
 
@@ -369,13 +382,18 @@ class Window:
             return
         before = (self.session.status, self.session.session_id)
         feedback = self.session.apply(msg, time.monotonic())
+        if msg.get("type") == "request_result":
+            if feedback:
+                self.feedback.set(feedback)
+                if self.mini:
+                    self.toggle()
+            return
         self.feedback.set(feedback)
         if before != (self.session.status, self.session.session_id):
             self.mini = False
-            self.cooldown = 0
             if self.notice and self.notice.winfo_exists():
                 self.notice.destroy()
-        if msg.get("type") == "usb_write_grant":
+        if feedback:
             self.mini = False
         self.form = None
         self.render()
@@ -389,11 +407,14 @@ class Window:
                     break
                 if event == "online":
                     self.outbox = data
-                elif event == "offline":
+                elif event in ("offline", "denied"):
+                    self.denied = event == "denied"
                     self.outbox = None
                     self.message({"type": "session_end", "reason": data})
                 elif event == "sent":
-                    self.feedback.set("Talep gönderildi. Nöbetçi onayı bekleniyor.")
+                    self.feedback.set(
+                        f"{REQUEST_NAMES[data]} talebi gönderildi. Nöbetçi onayı bekleniyor."
+                    )
                 else:
                     self.message(data)
         now = time.monotonic()
@@ -402,8 +423,26 @@ class Window:
         if expired:
             self.message({"type": "session_end", "reason": expired})
         elif was_approved != self.session.usb_approved:
+            self.feedback.set("USB izni sona erdi.")
             self.render()
         if self.client:
             self.client.locked = self.session.status != "active"
-        self.timer.set(self.session.clock(now))
+        self.update_clock(now)
         self.root.after(150, self.poll)
+
+    def update_clock(self, now):
+        clock = self.session.clock(now)
+        if self.timer.get() != clock:
+            self.timer.set(clock)
+        self.usb_timer.set(self.session.usb_clock(now))
+        if self.countdown:
+            left = self.session.remaining(now)
+            color = (
+                INK
+                if self.session.unlimited or left > 300
+                else AMBER
+                if left > 60
+                else "#ff8585"
+            )
+            if self.countdown["fg"] != color:
+                self.countdown.configure(fg=color)
