@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Aksu Uçak Bakım Teknolojileri MTAL — Katılımsız Windows 11 Türkçe Kurulum (UEFI/GPT)
+  - Mevcut NVMe diskini (BitLocker dahil) temizleyip UEFI/GPT olarak kurar
+  - Yetkisiz otomatik giriş yapan 'Ogrenci' + şifreli yönetici 'Yonetici' hesabı oluşturur
+  - İlk açılışta yerel LAN sunucusundan install-student.ps1 (Office 365 + Programlar + Kütüphane İstemcisi) çalıştırır
+  Not: Lisans anahtarı kurulum sonrası kurumun MEB/KMS veya yasal ürün anahtarı ile etkinleştirilmelidir.
+-->
+<unattend xmlns="urn:schemas-microsoft-com:unattend">
+  <settings pass="windowsPE">
+    <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <SetupUILanguage><UILanguage>tr-TR</UILanguage></SetupUILanguage>
+      <InputLocale>041f:0000041f</InputLocale>
+      <SystemLocale>tr-TR</SystemLocale>
+      <UILanguage>tr-TR</UILanguage>
+      <UserLocale>tr-TR</UserLocale>
+    </component>
+
+    <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <DiskConfiguration>
+        <Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+          <DiskID>0</DiskID>
+          <WillWipeDisk>true</WillWipeDisk>
+          <CreatePartitions>
+            <CreatePartition wcm:action="add">
+              <Order>1</Order><Type>EFI</Type><Size>260</Size>
+            </CreatePartition>
+            <CreatePartition wcm:action="add">
+              <Order>2</Order><Type>MSR</Type><Size>16</Size>
+            </CreatePartition>
+            <CreatePartition wcm:action="add">
+              <Order>3</Order><Type>Primary</Type><Extend>true</Extend>
+            </CreatePartition>
+          </CreatePartitions>
+          <ModifyPartitions>
+            <ModifyPartition wcm:action="add">
+              <Order>1</Order><PartitionID>1</PartitionID><Format>FAT32</Format><Label>System</Label>
+            </ModifyPartition>
+            <ModifyPartition wcm:action="add">
+              <Order>2</Order><PartitionID>3</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter>
+            </ModifyPartition>
+          </ModifyPartitions>
+        </Disk>
+      </DiskConfiguration>
+
+      <ImageInstall>
+        <OSImage>
+          <InstallFrom>
+            <MetaData wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+              <Key>/IMAGE/NAME</Key>
+              <Value>Windows 11 Pro</Value>
+            </MetaData>
+          </InstallFrom>
+          <InstallTo><DiskID>0</DiskID><PartitionID>3</PartitionID></InstallTo>
+        </OSImage>
+      </ImageInstall>
+
+      <UserData>
+        <AcceptEula>true</AcceptEula>
+        <FullName>Aksu Uçak Bakım MTAL</FullName>
+        <Organization>Aksu Ucak Bakim Teknolojileri MTAL</Organization>
+        <ProductKey><WillShowUI>Never</WillShowUI></ProductKey>
+      </UserData>
+    </component>
+  </settings>
+
+  <settings pass="specialize">
+    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <TimeZone>Turkey Standard Time</TimeZone>
+      <RegisteredOrganization>Aksu Ucak Bakim Teknolojileri MTAL</RegisteredOrganization>
+      <RegisteredOwner>Kutuphane</RegisteredOwner>
+    </component>
+  </settings>
+
+  <settings pass="oobeSystem">
+    <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <InputLocale>041f:0000041f</InputLocale>
+      <SystemLocale>tr-TR</SystemLocale>
+      <UILanguage>tr-TR</UILanguage>
+      <UserLocale>tr-TR</UserLocale>
+    </component>
+
+    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <OOBE>
+        <HideEULAPage>true</HideEULAPage>
+        <HideLocalAccountScreen>true</HideLocalAccountScreen>
+        <HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>
+        <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
+        <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
+        <ProtectYourPC>3</ProtectYourPC>
+      </OOBE>
+
+      <UserAccounts>
+        <LocalAccounts xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+          <!-- Gizli Yönetici Hesabı (Kurulum sonrası şifreyi değiştirin) -->
+          <LocalAccount wcm:action="add">
+            <Name>Yonetici</Name>
+            <DisplayName>Kütüphane Yöneticisi</DisplayName>
+            <Group>Administrators</Group>
+            <Password><Value>AksuAdmin2026!</Value><PlainText>true</PlainText></Password>
+          </LocalAccount>
+          <!-- Yetkisiz Öğrenci Hesabı (Şifresiz otomatik giriş) -->
+          <LocalAccount wcm:action="add">
+            <Name>Ogrenci</Name>
+            <DisplayName>Kütüphane Öğrencisi</DisplayName>
+            <Group>Users</Group>
+            <Password><Value></Value><PlainText>true</PlainText></Password>
+          </LocalAccount>
+        </LocalAccounts>
+      </UserAccounts>
+
+      <AutoLogon>
+        <Enabled>true</Enabled>
+        <Username>Yonetici</Username>
+        <Password><Value>AksuAdmin2026!</Value><PlainText>true</PlainText></Password>
+        <LogonCount>1</LogonCount>
+      </AutoLogon>
+
+      <FirstLogonCommands xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+        <SynchronousCommand wcm:action="add">
+          <Order>1</Order>
+          <Description>Aksu Kutuphane Post-Install (Office 365 + Programlar + Istemci)</Description>
+          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Invoke-WebRequest -Uri '__DEPLOY_SERVER_URL__/install-student.ps1' -OutFile 'C:\Windows\Temp\install-student.ps1'; &amp; 'C:\Windows\Temp\install-student.ps1' -DeployUrl '__DEPLOY_SERVER_URL__'"</CommandLine>
+        </SynchronousCommand>
+      </FirstLogonCommands>
+    </component>
+  </settings>
+</unattend>

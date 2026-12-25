@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aksu Uçak Bakım Teknolojileri MTAL — Kütüphane Nöbetçi</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Tektur:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/lumos.css" />
+</head>
+<body>
+  <!-- LOGIN OVERLAY -->
+  <div id="login-overlay" class="login-overlay">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-mark lg">AU</div>
+        <div>
+          <h1 class="font-tektur">Aksu Uçak Bakım Teknolojileri MTAL</h1>
+          <p class="muted">Kütüphane Nöbetçi Yönetim Paneli</p>
+        </div>
+      </div>
+      <form id="login-form" class="form-stack">
+        <label class="field">
+          <span>Kullanıcı Adı</span>
+          <input id="login-user" type="text" placeholder="ogretmen veya nobetci" autocomplete="username" required />
+        </label>
+        <label class="field">
+          <span>Şifre</span>
+          <input id="login-pass" type="password" placeholder="••••••••" autocomplete="current-password" required />
+        </label>
+        <div id="login-error" class="form-error hidden"></div>
+        <button type="submit" class="btn btn-cyan btn-full">Giriş Yap</button>
+      </form>
+      <div class="login-hint">
+        <span>Yönetici: <code>ogretmen / aksu2026</code></span>
+        <span>Nöbetçi: <code>nobetci / nobetci2026</code></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- APP SHELL -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- LEFT NARROW ICON RAIL -->
+    <aside class="rail">
+      <div class="brand-mark" title="Aksu Uçak Bakım Teknolojileri MTAL">AU</div>
+      <nav class="rail-nav">
+        <button class="rail-btn active" data-view="floor" title="Canlı Salon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+        </button>
+        <button class="rail-btn" data-view="analytics" title="Raporlar ve İstatistikler">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h16M7 16v-5M12 16V8M17 16v-9"/></svg>
+        </button>
+        <button class="rail-btn" data-view="students" title="Öğrenciler ve Nöbetçiler">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        </button>
+        <button class="rail-btn" data-view="settings" title="Ayarlar ve Kısıtlamalar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+        </button>
+      </nav>
+    </aside>
+
+    <!-- RIGHT MAIN COLUMN -->
+    <div class="main-col">
+      <!-- TOP BAR -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <span class="crumb-icon">◫</span>
+          <span class="crumb-school">Aksu Uçak Bakım Teknolojileri MTAL</span>
+          <span class="crumb-sep">/</span>
+          <span id="topbar-view-title" class="crumb-current">Canlı Salon</span>
+        </div>
+        <div class="topbar-right">
+          <div class="top-metric">
+            <span class="muted">Doluluk</span>
+            <strong id="top-occupancy">0/8 <span class="pct-cyan">(0%)</span></strong>
+          </div>
+          <div class="top-metric">
+            <span class="dot-live"></span>
+            <span id="ws-status-text" class="text-green">Çevrimiçi</span>
+            <strong id="top-clock" class="font-tektur">00:00</strong>
+          </div>
+          <button id="btn-notifications" class="icon-pill" title="İstekler ve Alarmlar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span id="notif-badge" class="badge-dot hidden">0</span>
+          </button>
+          <button id="btn-broadcast" class="icon-pill" title="Tüm PC'lere Duyuru Gönder">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          </button>
+          <div class="operator-pill" id="operator-pill">
+            <div class="avatar" id="op-avatar">K</div>
+            <div class="op-meta">
+              <strong id="op-name">Kütüphane Öğretmeni</strong>
+              <span id="op-role">Yönetici</span>
+            </div>
+            <button id="btn-logout" class="logout-mini" title="Çıkış Yap">⎋</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- VIEWPORT AREA -->
+      <div class="workspace">
+        <!-- VIEW: LIVE FLOOR -->
+        <section id="view-floor" class="view active">
+          <div class="floor-stage">
+            <div class="floor-main">
+              <div class="page-head">
+                <h1 class="font-tektur page-title">Canlı Salon</h1>
+              </div>
+
+              <div class="toolbar">
+                <div class="toolbar-left">
+                  <div class="search-box">
+                    <span class="search-ico">⌕</span>
+                    <input id="floor-search" type="text" placeholder="PC veya öğrenci ara..." />
+                  </div>
+                  <select id="floor-status-filter" class="select-dark">
+                    <option value="all">Durum: Tümü</option>
+                    <option value="active">Aktif</option>
+                    <option value="available">Boş</option>
+                    <option value="paused">Duraklatıldı</option>
+                    <option value="offline">Bağlantı Yok</option>
+                  </select>
+                </div>
+                <div class="toolbar-right">
+                  <div class="bulk-group">
+                    <button class="btn btn-dark btn-sm" id="btn-bulk-wol" title="Tüm PC'leri Wake-on-LAN ile aç">⚡ Tümünü Aç</button>
+                    <button class="btn btn-dark btn-sm" id="btn-bulk-cleanup" title="Gün sonu temizliği">🧹 Gün Sonu Temizliği</button>
+                    <button class="btn btn-dark btn-sm danger-hover" id="btn-bulk-shutdown" title="Tüm PC'leri kapat">⏻ Tümünü Kapat</button>
+                  </div>
+                  <button class="btn btn-cyan" id="btn-open-start-modal">+ Oturum Aç</button>
+                </div>
+              </div>
+
+              <div id="pc-grid" class="pc-grid"></div>
+
+              <div class="floor-footer">
+                <span><i class="dot green"></i> Aktif: <strong id="cnt-active">0</strong></span>
+                <span><i class="dot cyan"></i> Boş: <strong id="cnt-available">0</strong></span>
+                <span><i class="dot amber"></i> Duraklatıldı: <strong id="cnt-paused">0</strong></span>
+                <span><i class="dot red"></i> Bağlantı Yok: <strong id="cnt-offline">0</strong></span>
+              </div>
+            </div>
+
+            <!-- RIGHT PC DETAIL DRAWER (LUMOS Screenshot 4) -->
+            <aside id="pc-drawer" class="pc-drawer hidden">
+              <div class="drawer-head">
+                <div>
+                  <h2 id="drawer-pc-id" class="font-tektur">PC-01</h2>
+                  <div id="drawer-status-line" class="status-line">● Aktif Oturum</div>
+                </div>
+                <button id="btn-close-drawer" class="icon-ghost" title="Kapat">✕</button>
+              </div>
+
+              <div id="drawer-tamper-box" class="tamper-banner hidden">
+                <strong>⚠ MÜDAHALE ALARMI AKTİF</strong>
+                <p>Bu bilgisayarda istemciye müdahale tespit edildi.</p>
+                <button id="btn-dismiss-tamper" class="btn btn-danger btn-full btn-sm">Alarmı ve Uyarı Ekranını Kapat</button>
+              </div>
+
+              <div class="timer-card">
+                <span class="timer-label">Kalan Süre</span>
+                <div id="drawer-timer" class="timer-value font-tektur">00:00:00</div>
+                <div id="drawer-ends-at" class="timer-sub">Bitiş: —</div>
+              </div>
+
+              <div class="kv-list">
+                <div class="kv-row"><span>Başlangıç</span><strong id="drawer-started">—</strong></div>
+                <div class="kv-row"><span>Öğrenci</span><strong id="drawer-student">—</strong></div>
+                <div class="kv-row"><span>Sınıf / Okul No</span><strong id="drawer-class-no">—</strong></div>
+                <div class="kv-row"><span>Aktif Pencere</span><strong id="drawer-window" class="truncate">—</strong></div>
+                <div class="kv-row">
+                  <span>USB Yazma İzni</span>
+                  <button id="btn-toggle-usb" class="pill-toggle">Salt Okunur</button>
+                </div>
+              </div>
+
+              <div class="heartbeat-pill" id="drawer-heartbeat">♥ Son sinyal: —</div>
+
+              <div class="drawer-actions-primary">
+                <button id="btn-drawer-pause" class="btn btn-dark-lg">⏸ Duraklat</button>
+                <button id="btn-drawer-extend" class="btn btn-cyan-glow">⊕ Süre Ekle</button>
+              </div>
+              <button id="btn-drawer-start" class="btn btn-cyan btn-full hidden">+ Oturum Başlat</button>
+              <button id="btn-drawer-move" class="btn btn-dark btn-full">⇄ PC Taşı (Roaming)</button>
+              <button id="btn-drawer-end" class="btn btn-danger-outline btn-full">■ Oturumu Sonlandır</button>
+
+              <div class="drawer-divider"></div>
+              <div class="drawer-sub-title">Uzaktan Kontrol</div>
+              <div class="drawer-grid-cmds">
+                <button class="cmd-btn" data-cmd="screen_watch_start">👁 Canlı İzle</button>
+                <button class="cmd-btn" data-cmd="processes">⚙ Uygulamalar</button>
+                <button class="cmd-btn" data-cmd="message">✉ Mesaj</button>
+                <button class="cmd-btn" data-cmd="lock">🔒 Kilitle</button>
+                <button class="cmd-btn" data-cmd="cleanup">🧹 Temizle</button>
+                <button class="cmd-btn" data-cmd="restart">↻ Yeniden Başlat</button>
+                <button class="cmd-btn" data-cmd="shutdown">⏻ Kapat</button>
+                <button class="cmd-btn" data-cmd="wol">⚡ Uyandır (WoL)</button>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <!-- VIEW: ANALYTICS & REPORTS -->
+        <section id="view-analytics" class="view">
+          <div class="panel-scroll">
+            <div class="page-head row-between">
+              <h1 class="font-tektur page-title">Raporlar ve İstatistikler</h1>
+              <div class="row-gap">
+                <button id="btn-export-csv" class="btn btn-dark">⬇ Excel (CSV) İndir</button>
+                <button id="btn-export-pdf" class="btn btn-cyan">⬇ PDF Rapor İndir</button>
+              </div>
+            </div>
+            <div class="kpi-grid" id="analytics-kpis"></div>
+            <div class="two-col-cards">
+              <div class="lumos-card">
+                <h3 class="font-tektur">En Çok Kullanan Sınıflar</h3>
+                <div id="chart-classes" class="bar-list"></div>
+              </div>
+              <div class="lumos-card">
+                <h3 class="font-tektur">Bilgisayar Kullanım Dağılımı</h3>
+                <div id="chart-pcs" class="bar-list"></div>
+              </div>
+            </div>
+            <div class="lumos-card mt-16">
+              <h3 class="font-tektur">Son Olaylar & Güvenlik (Anti-Tamper) Logları</h3>
+              <div class="table-wrap">
+                <table class="dark-table" id="logs-table">
+                  <thead><tr><th>Tarih</th><th>Seviye</th><th>PC</th><th>Operatör</th><th>Öğrenci</th><th>Mesaj</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: STUDENTS & OPERATORS -->
+        <section id="view-students" class="view">
+          <div class="panel-scroll">
+            <div class="page-head row-between">
+              <h1 class="font-tektur page-title">Öğrenci Listesi & Nöbetçiler</h1>
+              <div class="row-gap">
+                <label class="btn btn-cyan admin-only" for="xls-import-input">⬆ e-Okul (.xls / .xlsx / .csv) İçe Aktar</label>
+                <input id="xls-import-input" type="file" multiple accept=".xls,.xlsx,.csv,.XLS" class="hidden" />
+              </div>
+            </div>
+            <div id="import-result" class="notice-banner hidden"></div>
+            <div class="two-col-cards">
+              <div class="lumos-card">
+                <div class="row-between mb-12">
+                  <h3 class="font-tektur">Kayıtlı Öğrenciler</h3>
+                  <div class="search-box sm">
+                    <span class="search-ico">⌕</span>
+                    <input id="student-search" type="text" placeholder="No, ad veya sınıf..." />
+                  </div>
+                </div>
+                <form id="add-student-form" class="inline-form mb-12">
+                  <input id="new-st-no" type="text" placeholder="Okul No" required />
+                  <input id="new-st-name" type="text" placeholder="Ad Soyad" required />
+                  <input id="new-st-class" type="text" placeholder="Sınıf (ör: 10-A)" />
+                  <button type="submit" class="btn btn-cyan btn-sm">Ekle</button>
+                </form>
+                <div class="table-wrap max-360">
+                  <table class="dark-table" id="students-table">
+                    <thead><tr><th>Okul No</th><th>Ad Soyad</th><th>Sınıf</th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="lumos-card admin-only">
+                <h3 class="font-tektur mb-12">Nöbetçi & Yönetici Hesapları</h3>
+                <form id="add-op-form" class="form-stack mb-12">
+                  <div class="row-gap">
+                    <input id="new-op-user" type="text" placeholder="Kullanıcı adı" required />
+                    <input id="new-op-name" type="text" placeholder="Ad Soyad" required />
+                  </div>
+                  <div class="row-gap">
+                    <select id="new-op-role" class="select-dark">
+                      <option value="duty">Nöbetçi Öğrenci</option>
+                      <option value="admin">Yönetici (Öğretmen)</option>
+                    </select>
+                    <input id="new-op-pass" type="password" placeholder="Şifre" required />
+                    <button type="submit" class="btn btn-cyan btn-sm">Oluştur</button>
+                  </div>
+                </form>
+                <div class="table-wrap">
+                  <table class="dark-table" id="operators-table">
+                    <thead><tr><th>Kullanıcı</th><th>Ad Soyad</th><th>Rol</th><th></th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: SETTINGS -->
+        <section id="view-settings" class="view">
+          <div class="panel-scroll">
+            <div class="page-head">
+              <h1 class="font-tektur page-title">Kütüphane Ayarları & Kısıtlamalar</h1>
+            </div>
+            <div class="lumos-card max-720">
+              <form id="settings-form" class="form-stack">
+                <label class="field">
+                  <span>Acil Yönetici Kiosk Çıkış PIN Kodu (Ctrl+Shift+Alt+F12)</span>
+                  <input id="set-pin" type="text" />
+                </label>
+                <label class="field">
+                  <span>Canlı İzleme Öncesi Öğrenci Uyarı Süresi (saniye)</span>
+                  <input id="set-watch-notice" type="number" min="1" max="15" />
+                </label>
+                <label class="field">
+                  <span>Yasaklı Uygulamalar (her satıra bir .exe adı)</span>
+                  <textarea id="set-banned-apps" rows="5"></textarea>
+                </label>
+                <label class="field">
+                  <span>Kilit Ekranı Kütüphane Kuralları (her satıra bir madde)</span>
+                  <textarea id="set-rules" rows="5"></textarea>
+                </label>
+                <button type="submit" class="btn btn-cyan admin-only">Ayarları Kaydet ve Tüm PC'lere Gönder</button>
+              </form>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: START SESSION / ADD TIME (LUMOS Screenshot 2 Split Layout) -->
+  <div id="modal-session" class="modal-backdrop hidden">
+    <div class="modal-card split">
+      <div class="modal-head">
+        <div>
+          <h2 id="ms-title" class="font-tektur">Oturum Başlat / Süre Ekle</h2>
+          <div id="ms-subtitle" class="text-cyan">PC-01 • Boş</div>
+        </div>
+        <button class="icon-ghost modal-close">✕</button>
+      </div>
+      <div class="modal-split-body">
+        <div class="split-left">
+          <div id="ms-pc-select-wrap" class="field mb-12">
+            <span>Bilgisayar</span>
+            <select id="ms-pc-select" class="select-dark"></select>
+          </div>
+          <div id="ms-student-section">
+            <label class="field">
+              <span>Öğrenci Ara (Listeden Otomatik Tamamla)</span>
+              <input id="ms-student-search" type="text" placeholder="Okul no veya ad yazın..." autocomplete="off" />
+            </label>
+            <div id="ms-student-results" class="autocomplete-list hidden"></div>
+            <div class="row-gap mt-8">
+              <label class="field"><span>Ad Soyad (Elle Giriş)</span><input id="ms-student-name" type="text" placeholder="Örn: Ali Yılmaz" /></label>
+            </div>
+            <div class="row-gap mt-8">
+              <label class="field"><span>Okul No</span><input id="ms-student-no" type="text" placeholder="Örn: 134" /></label>
+              <label class="field"><span>Sınıf</span><input id="ms-student-class" type="text" placeholder="Örn: 9-A" /></label>
+            </div>
+          </div>
+
+          <div class="section-cap mt-16">HIZLI SÜRE SEÇİMİ</div>
+          <div class="quick-grid">
+            <button type="button" class="quick-tile" data-mins="10"><strong>10 dk</strong><span>Teneffüs</span></button>
+            <button type="button" class="quick-tile active" data-mins="40"><strong>40 dk</strong><span>1 Ders</span></button>
+            <button type="button" class="quick-tile" data-mins="80"><strong>80 dk</strong><span>2 Ders</span></button>
+            <button type="button" class="quick-tile" data-mins="0"><strong>Sınırsız</strong><span>Açık Oturum</span></button>
+          </div>
+          <label class="field mt-12">
+            <span>Özel Dakika</span>
+            <input id="ms-custom-mins" type="number" min="1" max="480" placeholder="Örn: 25" />
+          </label>
+        </div>
+
+        <div class="split-right">
+          <div class="preview-box">
+            <div class="preview-title">▣ Değişiklik Önizleme</div>
+            <div class="preview-row"><span>Seçilen Süre</span><strong id="ms-prev-add">+00:40:00</strong></div>
+            <div class="preview-divider"></div>
+            <div class="preview-cap">YENİ KALAN SÜRE</div>
+            <div id="ms-prev-total" class="preview-big font-tektur">00:40:00 ↑</div>
+            <div id="ms-prev-ends" class="muted">Bitiş: —</div>
+          </div>
+          <div class="split-actions">
+            <button id="ms-confirm" class="btn btn-cyan btn-full">✓ Onayla ve Başlat</button>
+            <button type="button" class="btn btn-dark btn-full modal-close">Geri</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: NOTIFICATIONS & REQUESTS (LUMOS Screenshot 1 Card List) -->
+  <div id="modal-notifs" class="modal-backdrop hidden">
+    <div class="modal-card medium">
+      <div class="modal-head">
+        <h2 class="font-tektur">İstekler ve Güvenlik Alarmları</h2>
+        <button class="icon-ghost modal-close">✕</button>
+      </div>
+      <div id="notifs-list" class="notifs-list"></div>
+      <div class="modal-foot">
+        <button class="btn btn-dark btn-full modal-close">Kapat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: LIVE SCREEN & PROCESSES -->
+  <div id="modal-screen" class="modal-backdrop hidden">
+    <div class="modal-card large">
+      <div class="modal-head">
+        <div>
+          <h2 id="screen-modal-title" class="font-tektur">PC-01 — Canlı Ekran İzleme</h2>
+          <span class="text-amber">ℹ Öğrenci ekranında şeffaf "EKRANINIZ NÖBETÇİ TARAFINDAN İZLENİYOR" uyarısı gösteriliyor.</span>
+        </div>
+        <button id="btn-stop-screen" class="btn btn-danger btn-sm">İzlemeyi Durdur</button>
+      </div>
+      <div class="screen-stage">
+        <img id="screen-img" alt="Canlı Ekran" class="hidden" />
+        <div id="screen-placeholder" class="screen-placeholder">Görüntü akışı bekleniyor...</div>
+      </div>
+      <div class="proc-panel">
+        <h4 class="font-tektur">Çalışan Uygulamalar</h4>
+        <div id="proc-list" class="proc-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: MESSAGE / BROADCAST / MOVE PC -->
+  <div id="modal-prompt" class="modal-backdrop hidden">
+    <div class="modal-card small">
+      <div class="modal-head">
+        <h2 id="mp-title" class="font-tektur">İşlem</h2>
+        <button class="icon-ghost modal-close">✕</button>
+      </div>
+      <div id="mp-body" class="form-stack"></div>
+      <div class="modal-foot row-gap">
+        <button class="btn btn-dark btn-full modal-close">İptal</button>
+        <button id="mp-confirm" class="btn btn-cyan btn-full">Gönder</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-root" class="toast-root"></div>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
