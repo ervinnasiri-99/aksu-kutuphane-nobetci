@@ -5,6 +5,8 @@ import time
 import tkinter as tk
 from tkinter import font
 
+from .anti_tamper import TamperOverlay
+from .hardening import KeyboardLocker
 from .session import DURATIONS, REQUEST_NAMES, Session, clean
 
 BG, CARD, FIELD = "#0b0e11", "#151c23", "#212d37"
@@ -380,6 +382,15 @@ class Window:
         if msg.get("type") == "show_message":
             self.announce(msg)
             return
+        if msg.get("type") == "screen_watch_start":
+            self.show_watch_banner(msg)
+            return
+        if msg.get("type") == "screen_watch_stop":
+            self.hide_watch_banner()
+            return
+        if msg.get("type") == "dismiss_tamper":
+            self.dismiss_tamper()
+            return
         before = (self.session.status, self.session.session_id)
         feedback = self.session.apply(msg, time.monotonic())
         if msg.get("type") == "request_result":
@@ -396,7 +407,55 @@ class Window:
         if feedback:
             self.mini = False
         self.form = None
+        locker = getattr(self, "_locker", None)
+        if locker is None:
+            self._locker = KeyboardLocker()
+            locker = self._locker
+        if self.client:
+            locker.set_locked(self.session.status != "active")
         self.render()
+
+    def show_watch_banner(self, msg):
+        self.hide_watch_banner()
+        win = tk.Toplevel(self.root, bg="#181209", padx=28, pady=16)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        try:
+            win.attributes("-alpha", 0.90)
+        except tk.TclError:
+            pass
+        banner = clean(msg.get("banner_text"), 120) or "EKRANINIZ NÖBETÇİ TARAFINDAN İZLENİYOR"
+        op = clean(msg.get("operator"), 60) or "Nöbetçi"
+        label(win, banner, 16, AMBER, True).pack()
+        label(win, f"İzleyen: {op} — Şeffaf canlı izleme aktif.", 11, INK).pack(pady=(4, 0))
+        win.update_idletasks()
+        w = max(560, win.winfo_reqwidth())
+        sw = win.winfo_screenwidth()
+        win.geometry(f"{w}x{win.winfo_reqheight()}+{(sw - w) // 2}+20")
+        self._watch_banner = win
+
+    def hide_watch_banner(self):
+        b = getattr(self, "_watch_banner", None)
+        if b and b.winfo_exists():
+            b.destroy()
+        self._watch_banner = None
+
+    def show_tamper(self, detail=""):
+        cur = getattr(self, "_tamper_overlay", None)
+        if cur:
+            cur.close()
+        self._tamper_overlay = TamperOverlay(
+            self.root,
+            student_name=self.session.student or "",
+            detail=detail,
+            on_dismiss=lambda: setattr(self, "_tamper_overlay", None),
+        )
+
+    def dismiss_tamper(self):
+        cur = getattr(self, "_tamper_overlay", None)
+        if cur:
+            cur.close()
+            self._tamper_overlay = None
 
     def poll(self):
         if self.client:
