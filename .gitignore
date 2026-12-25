@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Databases & Runtime Data
+*.db
+*.db-shm
+*.db-wal
+data/
+logs/
+backups/
+
+# Large ISO / IMG / Installer Binaries
+*.iso
+*.img
+*.wim
+*.esd
+*.exe
+*.msi
+pxe-deploy/iventoy-*/
+pxe-deploy/iso/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
