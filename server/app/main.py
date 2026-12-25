@@ -356,6 +356,14 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
         payload = notif.get("payload", {})
 
         if req.decision == "approved":
+            if notif["type"] in ("extend_request", "usb_write_request") and payload.get("session_id") is not None:
+                cur_sess = db.get_active_session_for_pc(pc_id)
+                if not cur_sess or int(cur_sess["id"]) != int(payload["session_id"]):
+                    db.resolve_notification(notif_id, "rejected", op["username"])
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Bu talep önceki bir oturuma ait olduğu için yeni öğrenciye uygulanmadı.",
+                    )
             if notif["type"] == "session_request":
                 s_no = str(payload.get("student_no", "")).strip()
                 found = db.get_student_by_no(s_no) if s_no else None
