@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aksu Kütüphane • 6 masa teslim kontrolü</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:32px 20px;max-width:1040px;color:#192e3f;background:#f2f6f7;font:16px/1.45 "Segoe UI",sans-serif}
+header,section{background:white;padding:22px;border:1px solid #d2dfe5;border-radius:15px;margin-bottom:18px}
+header{background:#102937;color:white}small{letter-spacing:2px;font-weight:bold;color:#7de4de}h1{font-size:clamp(24px,4vw,34px);margin:6px 0}h2{margin:0 0 10px;font-size:20px}p{margin:7px 0}progress{width:100%;accent-color:#098b7f}button{float:right;padding:10px 16px;background:#adf7e7;color:#122b35;cursor:pointer;border:0;border-radius:8px;font-weight:bold}
+label{display:flex;align-items:center;gap:10px;padding:6px 0;cursor:pointer}input{accent-color:#087a70;width:20px;height:20px;flex-shrink:0;cursor:pointer}table{width:100%;border-collapse:collapse}th,td{padding:7px;border-bottom:1px solid #deeaef;text-align:center}th:first-child{text-align:left;min-width:245px}th{font-size:14px}thead{background:#e5f1f4}td:has(:checked){background:#e0f7ee}.scroll{overflow:auto}code{overflow-wrap:anywhere}#save{font-size:13px}#count{font-weight:bold;color:#adf7e7}textarea{width:100%;border:1px solid #afc1ca;border-radius:7px;padding:9px;font:inherit}
+@media print{body{background:white;font-size:10pt;padding:0}header,section{border:0;padding:6px;margin:0;color:black;background:white}header small,#count{color:black}button,progress,#save{display:none}th,td,label{padding:2px}input{width:14px;height:14px}textarea{height:50px}.scroll{overflow:visible}table{break-inside:avoid}h1{font-size:18pt}h2{font-size:13pt}th{font-size:9pt}}
+</style>
+<header><button onclick="window.print()">Yazdır / PDF</button><small>AKSU • KÜTÜPHANE</small><h1>6 masa teslim kontrolü</h1>
+<div id="count" aria-live="polite"></div><progress id="meter"></progress>
+<div id="save">İşaretler yalnızca bu tarayıcıda saklanır. Kalıcı kopya için PDF alın.</div></header>
+<section><h2>1 · Teslimden önce</h2><div id="shared"></div></section>
+<section><h2>2 · Her bilgisayarda doğrula</h2>
+<p>Önce PC-01 sütununu tamamlayın. Ardından aynı işlemleri kalan masalarda yapın.</p>
+<p>Kurulum günlüğü <code>C:\ProgramData\AksuKutuphane\install.log</code></p>
+<div class="scroll"><table><thead id="heading"></thead><tbody id="rows"></tbody></table></div></section>
+<section><h2>3 · Altı masa birlikte</h2><div id="finish"></div>
+<p>Eksikler ve sorumlular</p><textarea id="notes" rows="3" aria-label="Eksikler ve sorumlular" placeholder="Örnek — PC-04, Office etkinleştirmesi bekleniyor. Parola veya öğrenci bilgisi yazmayın."></textarea></section>
+<script>
+const byId=id=>document.getElementById(id), key='aksu-6-v1'
+let saved={}
+function noSave(){byId('save').textContent='Tarayıcı kaydı kullanılamıyor. Sayfayı kapatmadan önce PDF alın.'}
+try{saved=JSON.parse(localStorage.getItem(key)||'{}')||{}}catch{noSave()}
+function check(id,name){
+ const el=document.createElement('input');el.type='checkbox';el.id=id;el.checked=saved[id]===true;el.setAttribute('aria-label',name);return el
+}
+function list(id,items){items.forEach((name,i)=>{let l=document.createElement('label');l.append(check(id+i,name),name);byId(id).append(l)})}
+list('shared',[
+'Kurulum dosyalarının indirilmesi bitti. Gereksiz PXE ve geçici HTTP paylaşımı kapatıldı.',
+'Nöbetçi PC yedeklendi. Test veritabanı ayrı konuma geri yüklenerek doğrulandı.',
+'Varsayılan panel hesapları ve sunucu anahtarları değiştirildi. Eski girişler çalışmıyor.',
+'Sunucunun sabit adresi, güvenilir TLS sertifikası ve okul ağı erişim kuralları doğrulandı.',
+'Öğrenci uygulaması seçildi. Deneme verisiyle içe aktarma ve rol yetkileri sınandı.'
+])
+const pcs=Array.from({length:6},(_,i)=>'PC-0'+(i+1))
+let head=byId('heading').insertRow()
+for(let name of ['Kontrol',...pcs]){let th=document.createElement('th');th.textContent=name;th.scope='col';head.append(th)}
+const items=['SSD’den açılış ve yeniden başlatma','Standart öğrenci hesabı, benzersiz yönetici parolası','Güncellemeler, ağ, ses, saat ve sürücüler','Kurulum günlüğü ve gerekli uygulamalar','Windows ve Office etkin, belge kaydedildi','Fiziksel etiket ve benzersiz uygulama kimliği','Doğru masada çevrimiçi, demo kapalı','Oturum isteği, onay, ret ve ek süre','Duraklatma, devam, duyuru ve süre bitişi','Bağlantı kopup gelince doğru oturum','USB politikası örnek dosyayla doğrulandı','Sonraki öğrenciye önceki veriler görünmüyor']
+items.forEach((name,i)=>{let row=byId('rows').insertRow(),th=document.createElement('th');th.scope='row';th.textContent=name;row.append(th);pcs.forEach(pc=>row.insertCell().append(check(pc+'-'+i,pc+' '+name)))})
+list('finish',[
+'Altı masa aynı anda çevrimiçi. Tek masadaki işlem diğerlerini etkilemiyor.',
+'Öğrenci değişince eski USB ve süre talepleri reddediliyor.',
+'Nöbetçi PC ve öğrenci PC yeniden açıldı. Panel, bağlantı ve kayıtlar tekrar kontrol edildi.',
+'Örnek günlük raporu alındı. Yetkili kişi son kontrolleri tamamladı.'
+])
+const boxes=[...document.querySelectorAll('input')],notes=byId('notes')
+notes.value=saved.notes||''
+function update(){
+ const n=boxes.filter(x=>x.checked).length
+ byId('meter').max=boxes.length;byId('meter').value=n
+ byId('count').textContent=n+' / '+boxes.length+' kontrol tamamlandı · '+(boxes.length-n)+' kaldı'
+ const data={notes:notes.value};for(const box of boxes)data[box.id]=box.checked
+ try{localStorage.setItem(key,JSON.stringify(data))}catch{noSave()}
+}
+document.addEventListener('input',update);update()
+</script></html>
