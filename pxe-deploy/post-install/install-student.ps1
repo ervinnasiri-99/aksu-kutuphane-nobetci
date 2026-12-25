@@ -28,11 +28,16 @@ if ($PcName -ne "") {
     Rename-Computer -NewName $PcName -Force
 }
 
-# 2. Office 365 Kurulumu (Yerel Ethernet HTTP sunucusundan)
+# 2. Office 365 Kurulumu (Yerel Ethernet HTTP sunucusundan — hızlı curl.exe ile)
 $O365Local = "C:\Windows\Temp\O365ProPlusRetail.img"
 Write-Host "[2/5] Office 365 imajı indiriliyor ($DeployUrl/O365ProPlusRetail.img)..."
 try {
-    Invoke-WebRequest -Uri "$DeployUrl/O365ProPlusRetail.img" -OutFile $O365Local -UseBasicParsing
+    $ProgressPreference = 'SilentlyContinue'
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        & curl.exe -fL --retry 3 "$DeployUrl/O365ProPlusRetail.img" -o $O365Local
+    } else {
+        Invoke-WebRequest -Uri "$DeployUrl/O365ProPlusRetail.img" -OutFile $O365Local -UseBasicParsing
+    }
     $mount = Mount-DiskImage -ImagePath $O365Local -PassThru
     $driveLetter = ($mount | Get-Volume).DriveLetter
     $setupPath = "${driveLetter}:\Office\Setup64.exe"
