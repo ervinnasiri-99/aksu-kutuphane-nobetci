@@ -1,15 +1,50 @@
-# Windows 11 Öğrenci İstemcisi (`client-agent/`)
+# Aksu Kütüphane • Windows öğrenci istemcisi
 
-Bu dizin **Codex (2. PC)** tarafından paralel olarak geliştirilecek Windows 11 öğrenci istemcisine ayrılmıştır.
+Öğrenci okul numarası ve 10, 40 veya 80 dakikalık süreyle oturum ister. Onaydan sonra sağ üstteki panel kalan süreyi gösterir. Paneli PC adından sürükleyebilir, küçültebilir, süre uzatma veya USB yazma izni isteyebilirsiniz. Nöbetçi duyuruları ayrı pencerede görünür.
 
-- Tam haberleşme sözleşmesi: [`../docs/PROTOCOL.md`](../docs/PROTOCOL.md)
-- Görev listesi ve çalışma kuralları: [`../AGENTS.md`](../AGENTS.md)
+## Hızlı deneme
 
-## Özet Kapsam
-1. `service/watchdog_service.py` — Kiosk sürecini koruyan Windows Servisi (`SYSTEM`)
-2. `agent/ws_client.py` — UDP Auto-Discovery (`50999`) + WebSocket `/ws/agent/{pc_id}` + 5 sn heartbeat
-3. `agent/kiosk_ui.py` & `ui/` — LUMOS koyu tema kilit ekranı + sağ üst sürüklenebilir mini widget
-4. `agent/hardening.py` & `agent/anti_tamper.py` — Kiosk kilidi + Acil Yönetici PIN'i + zararsız eğlenceli anti-tamper uyarı ekranı ve sunucuya alarm
-5. `agent/screen_share.py` — Büyük `"EKRANINIZ NÖBETÇİ TARAFINDAN İZLENİYOR"` popup uyarılı canlı ekran akışı
-6. `agent/usb_guard.py` — Varsayılan Salt-Okunur (`WriteProtect=1`) + `.exe` engeli + nöbetçi onayıyla geçici yazma izni
-7. `agent/cleanup.py` & `agent/power.py` — Gün sonu temizliği, güç/kilit ve uygulama sonlandırma komutları
+Windows 11 ve Tk içeren Python 3.11+ ile `client-agent` klasöründe PowerShell kullanın.
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m agent --demo
+```
+
+Demoda örnek olarak `1234` girin. Talepler bilgisayarda otomatik onaylanır. Ağ bağlantısı kurulmaz. **Demoyu bitir** ile başlangıca dönün. **Esc** uygulamadan çıkar.
+
+## Sunucuya bağlanma
+
+1. Her bilgisayara `PC-01` ile `PC-08` arasında ayrı bir kimlik verin.
+2. İsterseniz sunucu adaylarını listeleyin. UDP keşfi yanıt veren makinenin kimliğini doğrulamaz. Nöbetçiyle adresi doğruladıktan sonra bağlantı adresini ayarlayın.
+3. Sunucuyla aynı `AKSU_AGENT_SECRET` değerini çalışma ortamına verin. Aşağıdaki komut anahtarı gizli girmenizi sağlar. Anahtarı kaynak koduna veya komut satırı argümanlarına eklemeyin.
+
+```powershell
+.\.venv\Scripts\python.exe -m agent --pc PC-01 --discover
+$env:AKSU_PC_ID = 'PC-01'
+$env:AKSU_SERVER = 'ws://127.0.0.1:8080'
+$env:AKSU_AGENT_SECRET = [System.Net.NetworkCredential]::new('', (Read-Host 'Sunucu anahtarı' -AsSecureString)).Password
+.\.venv\Scripts\python.exe -m agent
+```
+
+Örnekte sunucu aynı bilgisayarda çalışır. Başka makinelerde TLS destekli bir `wss://` adresi kullanın. Şifresiz `ws://` için yerel makine dışında `--allow-insecure` gerekir. Bu seçenek anahtarı ve öğrenci verilerini ağda açık iletir. Yalnızca izole test ağında yapay verilerle kullanın.
+
+İstemci her 5 saniyede oturum ekranının durumunu ve CPU / RAM kullanımını gönderir. Bağlantı kesilince öğrenci bilgileri ekrandan kalkar. İstemci 1–30 saniye aralıklarla yeniden bağlanır ve sunucudan güncel durumu alır. Eski talepler otomatik tekrarlanmaz.
+
+## Kapsam
+
+Bu sürüm kullanıcı oturumunda çalışır. Tam ekran arayüzden çıkılabilir. Windows oturumunu kilitlemez. USB izni sunucu onayını gösterir, Windows yazma politikasını değiştirmez. Windows servisi, müdahale alarmı, ekran aktarımı, işlem ve dosya yönetimi veya uzaktan kapatma içermez. Dağıtım öncesi [entegrasyon notlarını](PROTOCOL_NOTES.md) ve [protokolü](../docs/PROTOCOL.md) inceleyin.
+
+## Test ve Windows paketi
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r ..\server\requirements.txt "pyinstaller>=6.11,<7"
+.\.venv\Scripts\python.exe -m pytest tests -q
+.\build.cmd
+.\dist\AksuOgrenci\AksuOgrenci.exe --check
+```
+
+Testler geçici bir SQLite veritabanı, yerel FastAPI sunucusu ve sahte WebSocket sunucusu kullanır. Sunucu bağımlılıkları yoksa entegrasyon testi, grafik oturumu yoksa Tk testi atlanabilir.
+
+`dist\AksuOgrenci` klasörünü içindeki `_internal` ile birlikte taşıyın. `AksuOgrenci.exe` parametresiz açıldığında `AKSU_SERVER` tanımlıysa yukarıdaki ortam ayarlarını kullanır. Aksi halde demo başlar. `--check` pencereleri göstermeden yükleme ve oturum geçişlerini sınar. Derleme çıktıları Git'e eklenmez.

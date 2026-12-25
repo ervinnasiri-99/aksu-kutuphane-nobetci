@@ -1,0 +1,199 @@
+"""One worker owns the socket. UI events never cross a reconnection."""
+
+import json
+import platform
+import queue
+import socket
+import threading
+import time
+from urllib.parse import urlencode, urlsplit
+
+import psutil
+from websockets.exceptions import WebSocketException
+from websockets.sync.client import connect
+
+from . import VERSION
+
+HEARTBEAT = 5
+PATH = "/ws/agent/{pc_id}"
+
+
+def endpoint(server, pc_id, token, allow_insecure=False):
+    url = urlsplit(server)
+    if (
+        url.scheme not in ("ws", "wss")
+        or not url.hostname
+        or url.username is not None
+        or url.path not in ("", "/")
+        or url.query
+        or url.fragment
+        or url.port == 0
+    ):
+        raise ValueError("Sunucu adresi wss://sunucu:port biçiminde olmalı.")
+    if (
+        url.scheme == "ws"
+        and url.hostname not in ("localhost", "127.0.0.1", "::1")
+        and not allow_insecure
+    ):
+        raise ValueError(
+            "Yerel test dışında wss:// kullanın veya --allow-insecure ile riski kabul edin."
+        )
+    if not token:
+        raise ValueError("AKSU_AGENT_SECRET tanımlanmalı.")
+    return (
+        server.rstrip("/")
+        + PATH.format(pc_id=pc_id)
+        + "?"
+        + urlencode({"token": token})
+    )
+
+
+def discover(pc_id, target=("255.255.255.255", 50999), timeout=2):
+    # Discovery is unauthenticated. List candidates without sending credentials.
+    results = set()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        request = {"type": "AKSU_DISCOVER", "pc_id": pc_id, "version": VERSION}
+        sock.sendto(json.dumps(request).encode(), target)
+        deadline = time.monotonic() + timeout
+        while (left := deadline - time.monotonic()) > 0:
+            sock.settimeout(left)
+            try:
+                raw, (host, _) = sock.recvfrom(2048)
+                reply = json.loads(raw)
+            except TimeoutError:
+                break
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(reply, dict) or reply.get("type") != "AKSU_SERVER_HERE":
+                continue
+            port = reply.get("http_port")
+            if (
+                reply.get("ws_path") == PATH
+                and type(port) is int
+                and 1 <= port <= 65535
+            ):
+                results.add(f"ws://{host}:{port}")
+    return sorted(results)
+
+
+class Client:
+    def __init__(self, pc_id, url):
+        self.pc_id = pc_id
+        self.url = url
+        self.events = queue.Queue(maxsize=128)
+        self.stopped = threading.Event()
+        self.locked = True
+
+    def emit(self, event, data):
+        while not self.stopped.is_set():
+            try:
+                self.events.put((event, data), timeout=0.2)
+                break
+            except queue.Full:
+                continue
+
+    def send(self, ws, payload):
+        ws.send(json.dumps({**payload, "pc_id": self.pc_id}, ensure_ascii=False))
+
+    def exchange(self, ws):
+        self.send(
+            ws,
+            {
+                "type": "register",
+                "hostname": socket.gethostname(),
+                "os": f"{platform.system()} {platform.release()}",
+                "agent_version": VERSION,
+            },
+        )
+        outbox = queue.Queue(maxsize=4)
+        synced = False
+        deadline = time.monotonic() + 10
+        next_beat = time.monotonic() + HEARTBEAT
+        while not self.stopped.is_set():
+            now = time.monotonic()
+            if not synced and now > deadline:
+                raise TimeoutError
+            if synced and now >= next_beat:
+                self.send(
+                    ws,
+                    {
+                        "type": "heartbeat",
+                        "locked": self.locked,
+                        "cpu_pct": psutil.cpu_percent(),
+                        "ram_pct": psutil.virtual_memory().percent,
+                    },
+                )
+                next_beat = now + HEARTBEAT
+            try:
+                request = outbox.get_nowait()
+            except queue.Empty:
+                pass
+            else:
+                self.send(ws, request)
+                self.emit("sent", request["type"])
+            try:
+                raw = ws.recv(timeout=0.15)
+            except TimeoutError:
+                continue
+            try:
+                msg = json.loads(raw)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(msg, dict):
+                continue
+            kind = msg.get("type")
+            if kind == "session_state" and not synced:
+                synced = True
+                self.emit("online", outbox)
+            if kind in (
+                "session_state",
+                "session_end",
+                "usb_write_grant",
+                "show_message",
+            ):
+                self.emit("message", msg)
+            elif kind == "power_cmd" and msg.get("action") == "lock":
+                self.emit(
+                    "message",
+                    {"type": "session_end", "reason": "Nöbetçi oturumu kilitledi."},
+                )
+            elif kind in (
+                "cleanup_trigger",
+                "power_cmd",
+                "kill_process",
+                "screen_watch_start",
+            ):
+                self.send(
+                    ws,
+                    {
+                        "type": "cmd_result",
+                        "cmd_id": msg.get("cmd_id"),
+                        "ok": False,
+                        "message": f"{kind} bu istemcide desteklenmiyor.",
+                    },
+                )
+
+    def run(self):
+        delay = 1
+        while not self.stopped.is_set():
+            start = time.monotonic()
+            try:
+                with connect(
+                    self.url,
+                    proxy=None,
+                    open_timeout=5,
+                    close_timeout=1,
+                    ping_interval=10,
+                    ping_timeout=10,
+                    max_size=65536,
+                ) as ws:
+                    self.exchange(ws)
+            except (OSError, WebSocketException, ValueError):
+                # Exceptions can include the token-bearing URI.
+                self.emit("offline", "Bağlantı kesildi. Yeniden deneniyor…")
+            if time.monotonic() - start > 30:
+                delay = 1
+            if self.stopped.wait(delay):
+                break
+            delay = min(30, delay * 2)
