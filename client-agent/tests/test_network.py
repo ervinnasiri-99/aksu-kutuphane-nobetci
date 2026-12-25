@@ -86,7 +86,7 @@ def test_websocket_reconnect(monkeypatch):
                 "heartbeat",
                 "session_request",
             ]
-            assert not next(m["ok"] for m in messages if m["type"] == "cmd_result")
+            assert next(m["ok"] for m in messages if m["type"] == "cmd_result")
             assert client.events.get(timeout=3)[0] == "sent"
             assert client.events.get(timeout=3)[0] == "offline"
             outbox.put({"type": "session_request", "student_no": "OLD"})

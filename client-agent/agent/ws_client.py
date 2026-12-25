@@ -13,6 +13,10 @@ from websockets.exceptions import InvalidStatus, WebSocketException
 from websockets.sync.client import connect
 
 from . import VERSION
+from .cleanup import run_cleanup
+from .power import enforce_banned_apps, execute_power, kill_process, list_user_processes
+from .screen_share import ScreenStreamer
+from .usb_guard import enforce_usb_no_exec, set_usb_write_protect
 
 HEARTBEAT = 5
 PATH = "/ws/agent/{pc_id}"
@@ -82,6 +86,10 @@ class Client:
         self.events = queue.Queue(maxsize=128)
         self.stopped = threading.Event()
         self.locked = True
+        self.usb_write_enabled = False
+        self.banned_apps = []
+        self._ws_lock = threading.Lock()
+        self._streamer = None
 
     def emit(self, event, data):
         while not self.stopped.is_set():
@@ -92,7 +100,8 @@ class Client:
                 continue
 
     def send(self, ws, payload):
-        ws.send(json.dumps({**payload, "pc_id": self.pc_id}, ensure_ascii=False))
+        with self._ws_lock:
+            ws.send(json.dumps({**payload, "pc_id": self.pc_id}, ensure_ascii=False))
 
     def exchange(self, ws):
         self.send(
@@ -104,74 +113,100 @@ class Client:
                 "agent_version": VERSION,
             },
         )
-        outbox = queue.Queue(maxsize=4)
+        self._streamer = ScreenStreamer(lambda frame: self.send(ws, frame))
+        outbox = queue.Queue(maxsize=8)
         synced = False
         deadline = time.monotonic() + 10
         next_beat = time.monotonic() + HEARTBEAT
-        while not self.stopped.is_set():
-            now = time.monotonic()
-            if not synced and now > deadline:
-                raise TimeoutError
-            if synced and now >= next_beat:
-                self.send(
-                    ws,
-                    {
-                        "type": "heartbeat",
-                        "locked": self.locked,
-                        "cpu_pct": psutil.cpu_percent(),
-                        "ram_pct": psutil.virtual_memory().percent,
-                    },
-                )
-                next_beat = now + HEARTBEAT
-            try:
-                request = outbox.get_nowait()
-            except queue.Empty:
-                pass
-            else:
-                self.send(ws, request)
-                self.emit("sent", request["type"])
-            try:
-                raw = ws.recv(timeout=0.15)
-            except TimeoutError:
-                continue
-            try:
-                msg = json.loads(raw)
-            except (ValueError, RecursionError):
-                continue
-            if not isinstance(msg, dict):
-                continue
-            kind = msg.get("type")
-            if kind == "session_state" and not synced:
-                synced = True
-                self.emit("online", outbox)
-            if kind in (
-                "session_state",
-                "request_result",
-                "session_end",
-                "usb_write_grant",
-                "show_message",
-            ):
-                self.emit("message", msg)
-            elif kind == "power_cmd" and msg.get("action") == "lock":
-                self.emit(
-                    "message",
-                    {"type": "session_end", "reason": "Nöbetçi oturumu kilitledi."},
-                )
-            elif kind in (
-                "cleanup_trigger",
-                "power_cmd",
-                "kill_process",
-                "screen_watch_start",
-            ):
-                self.send(
-                    ws,
-                    {
-                        "type": "cmd_result",
-                        "cmd_id": msg.get("cmd_id"),
-                        "ok": False,
-                        "message": f"{kind} bu istemcide desteklenmiyor.",
-                    },
-                )
+        try:
+            while not self.stopped.is_set():
+                now = time.monotonic()
+                if not synced and now > deadline:
+                    raise TimeoutError
+                if synced and now >= next_beat:
+                    if not self.locked:
+                        enforce_banned_apps(self.banned_apps)
+                        enforce_usb_no_exec()
+                    self.send(
+                        ws,
+                        {
+                            "type": "heartbeat",
+                            "locked": self.locked,
+                            "cpu_pct": psutil.cpu_percent(),
+                            "ram_pct": psutil.virtual_memory().percent,
+                            "usb_write_enabled": self.usb_write_enabled,
+                            "processes": [] if self.locked else list_user_processes(),
+                        },
+                    )
+                    next_beat = now + HEARTBEAT
+                try:
+                    request = outbox.get_nowait()
+                except queue.Empty:
+                    pass
+                else:
+                    self.send(ws, request)
+                    self.emit("sent", request["type"])
+                try:
+                    raw = ws.recv(timeout=0.15)
+                except TimeoutError:
+                    continue
+                try:
+                    msg = json.loads(raw)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                kind = msg.get("type")
+                if kind == "session_state" and not synced:
+                    synced = True
+                    self.emit("online", outbox)
+                if kind == "session_state":
+                    self.banned_apps = msg.get("banned_apps") or []
+                    self.usb_write_enabled = bool(msg.get("usb_write_enabled", False))
+                    set_usb_write_protect(readonly=not self.usb_write_enabled)
+                    self.emit("message", msg)
+                elif kind == "usb_write_grant":
+                    self.usb_write_enabled = bool(msg.get("enabled", False))
+                    set_usb_write_protect(readonly=not self.usb_write_enabled)
+                    self.emit("message", msg)
+                elif kind == "session_end":
+                    self.usb_write_enabled = False
+                    set_usb_write_protect(readonly=True)
+                    if self._streamer:
+                        self._streamer.stop()
+                    if msg.get("close_apps") is True:
+                        run_cleanup(close_apps=True, clear_folders=[], clear_browsers=False)
+                    self.emit("message", msg)
+                elif kind in ("request_result", "show_message", "dismiss_tamper"):
+                    self.emit("message", msg)
+                elif kind == "screen_watch_start":
+                    self.emit("message", msg)
+                    if self._streamer:
+                        self._streamer.start(notice_seconds=int(msg.get("notice_seconds", 3)))
+                elif kind == "screen_watch_stop":
+                    if self._streamer:
+                        self._streamer.stop()
+                    self.emit("message", msg)
+                elif kind == "cleanup_trigger":
+                    ok, text = run_cleanup(
+                        close_apps=bool(msg.get("close_apps", True)),
+                        clear_folders=msg.get("clear_folders"),
+                        clear_browsers=bool(msg.get("clear_browsers", True)),
+                    )
+                    self.send(ws, {"type": "cmd_result", "cmd_id": msg.get("cmd_id"), "ok": ok, "message": text})
+                elif kind == "kill_process":
+                    ok, text = kill_process(pid=msg.get("pid"), name=msg.get("name", ""))
+                    self.send(ws, {"type": "cmd_result", "cmd_id": msg.get("cmd_id"), "ok": ok, "message": text})
+                elif kind == "power_cmd":
+                    action = msg.get("action", "")
+                    if action == "lock":
+                        self.emit("message", {"type": "session_end", "reason": "Nöbetçi oturumu kilitledi."})
+                    elif action in ("shutdown", "restart"):
+                        ok, text = execute_power(action)
+                        self.send(ws, {"type": "cmd_result", "cmd_id": msg.get("cmd_id"), "ok": ok, "message": text})
+        finally:
+            if self._streamer:
+                self._streamer.stop()
 
     def run(self):
         delay = 1
