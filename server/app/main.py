@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -248,8 +249,14 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
 
         if action in ("lock", "unlock", "shutdown", "restart"):
             delivered = await hub.send_to_agent(pc_id, {"type": "power_cmd", "action": action})
-            if action in ("lock", "unlock"):
-                db.set_pc_field(pc_id, locked=1 if action == "lock" else 0)
+            if action == "lock":
+                sess = db.get_active_session_for_pc(pc_id)
+                if sess and sess["status"] == "active":
+                    db.toggle_pause_session(pc_id)
+                    await hub.push_session_state(pc_id)
+                db.set_pc_field(pc_id, locked=1)
+            elif action == "unlock":
+                db.set_pc_field(pc_id, locked=0)
         elif action == "wol":
             delivered = send_wol(pc.get("mac_address", ""))
         elif action == "message":
@@ -366,6 +373,14 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
                 until = (datetime.now() + timedelta(minutes=mins)).isoformat(timespec="seconds")
                 db.set_pc_field(pc_id, usb_write_enabled=1, usb_write_until=until)
                 await hub.send_to_agent(pc_id, {"type": "usb_write_grant", "enabled": True, "duration_minutes": mins})
+        elif req.decision == "rejected":
+            await hub.send_to_agent(pc_id, {
+                "type": "request_result",
+                "request_id": str(payload.get("request_id") or notif_id),
+                "request_type": notif["type"],
+                "decision": "rejected",
+                "reason": "Talebiniz nöbetçi tarafından reddedildi.",
+            })
         elif notif["type"] == "tamper_alert":
             db.set_pc_field(pc_id, tamper_active=0)
             await hub.send_to_agent(pc_id, {"type": "dismiss_tamper", "operator": op["full_name"]})
@@ -494,7 +509,10 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
 
     @app.websocket("/ws/agent/{pc_id}")
     async def ws_agent(ws: WebSocket, pc_id: str, token: str = ""):
-        if token and token != AGENT_SECRET:
+        auth_header = ws.headers.get("authorization", "")
+        bearer = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+        presented = bearer or token
+        if not presented or not hmac.compare_digest(presented, AGENT_SECRET):
             await ws.close(code=4401)
             return
         await ws.accept()

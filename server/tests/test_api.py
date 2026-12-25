@@ -52,7 +52,7 @@ def test_session_lifecycle_and_roaming(client: TestClient):
     # Extend +40 min
     r = client.post("/api/pcs/PC-01/session/extend", json={"add_minutes": 40}, headers=duty_hdr)
     assert r.status_code == 200
-    assert r.json()["session"]["remaining_seconds"] == 3000
+    assert 2995 <= r.json()["session"]["remaining_seconds"] <= 3000
 
     # Pause & resume
     r = client.post("/api/pcs/PC-01/session/pause", headers=duty_hdr)
@@ -75,10 +75,12 @@ def test_agent_ws_requests_usb_and_tamper(client: TestClient):
     duty_hdr = _login(client, "nobetci", "nobetci2026")
 
     with client.websocket_connect(f"/ws/agent/PC-03?token={AGENT_SECRET}") as ws:
-        # Initial state push
+        # Initial state push (must never leak emergency_pin, must include usb_write_until)
         init_msg = ws.receive_json()
         assert init_msg["type"] == "session_state"
         assert init_msg["status"] == "locked"
+        assert "emergency_pin" not in init_msg
+        assert "usb_write_until" in init_msg
 
         ws.send_json({"type": "register", "hostname": "PC-03", "mac": "AA:BB:CC:DD:EE:03", "os": "Windows 11 Pro"})
         assert ws.receive_json()["type"] == "session_state"

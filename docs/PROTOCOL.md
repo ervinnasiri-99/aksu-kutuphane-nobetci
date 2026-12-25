@@ -21,7 +21,7 @@ MEB/Fatih DHCP ortamında Nöbetçi PC'nin IP adresi değişebileceği için:
 
 ## 2. Agent WebSocket Protokolü (`/ws/agent/{pc_id}`)
 
-Bağlantı URL'si: `ws://<SERVER_IP>:8080/ws/agent/PC-01?token=<AGENT_SHARED_SECRET>`
+Bağlantı URL'si: `ws://<SERVER_IP>:8080/ws/agent/PC-01` (`Authorization: Bearer <AGENT_SHARED_SECRET>` başlığı önerilir; geriye dönük uyumluluk için `?token=<AGENT_SHARED_SECRET>` desteklenir, boş token reddedilir).
 
 ### 2.1 İstemci → Sunucu Mesajları
 
@@ -40,7 +40,8 @@ Bağlantı URL'si: `ws://<SERVER_IP>:8080/ws/agent/PC-01?token=<AGENT_SHARED_SEC
 
 | `type` | Payload | Açıklama |
 | :--- | :--- | :--- |
-| `session_state` | `{ "status": "active" \| "paused" \| "locked", "session_id": 42, "student_name": "Ali Yılmaz", "student_no": "1234", "class_name": "10-A", "remaining_seconds": 2400, "unlimited": false, "ends_at": "2026-12-25T11:40:00", "usb_write_enabled": false, "banned_apps": ["steam.exe", "valorant.exe"] }` | Oturum durumu senkronizasyonu (aç/duraklat/uzat/kilitle) |
+| `session_state` | `{ "status": "active" \| "paused" \| "locked", "session_id": 42, "student_name": "Ali Yılmaz", "student_no": "1234", "class_name": "10-A", "remaining_seconds": 2400, "unlimited": false, "ends_at": "2026-12-25T11:40:00", "usb_write_enabled": false, "usb_write_until": null, "banned_apps": ["steam.exe", "valorant.exe"] }` | Oturum durumu senkronizasyonu (aç/duraklat/uzat/kilitle; yönetici PIN'i gönderilmez) |
+| `request_result` | `{ "request_id": "12", "request_type": "session_request", "decision": "rejected", "reason": "Talebiniz nöbetçi tarafından reddedildi." }` | Öğrenci talebinin red/sonuç bildirimi |
 | `session_end` | `{ "close_apps": true, "reason": "Nöbetçi oturumu sonlandırdı" }` | Oturumu tamamen bitir ve kilitle (`close_apps: false` ise sadece kilitle, uygulamaları koru) |
 | `show_message` | `{ "title": "Nöbetçi Duyurusu", "body": "Kütüphane 5 dk sonra kapanıyor.", "level": "info" \| "warning" \| "urgent", "sound": true }` | Öğrenci ekranında bildirim/duyuru göster |
 | `screen_watch_start` | `{ "operator": "Nöbetçi Öğrenci", "notice_seconds": 3, "banner_text": "EKRANINIZ NÖBETÇİ TARAFINDAN İZLENİYOR" }` | Canlı izlemeyi başlat (önce büyük uyarı popup'ı göster!) |

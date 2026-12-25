@@ -134,9 +134,9 @@ class Hub:
                 "unlimited": bool(sess["unlimited"]),
                 "ends_at": sess["ends_at"],
                 "usb_write_enabled": bool(pc["usb_write_enabled"]),
+                "usb_write_until": pc.get("usb_write_until"),
                 "banned_apps": settings.get("banned_apps", []),
                 "library_rules": settings.get("library_rules", []),
-                "emergency_pin": settings.get("emergency_pin", "2026"),
             }
         else:
             payload = {
@@ -150,9 +150,9 @@ class Hub:
                 "unlimited": False,
                 "ends_at": None,
                 "usb_write_enabled": False,
+                "usb_write_until": None,
                 "banned_apps": settings.get("banned_apps", []),
                 "library_rules": settings.get("library_rules", []),
-                "emergency_pin": settings.get("emergency_pin", "2026"),
             }
         await self.send_to_agent(pc_id, payload)
 
