@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Thread
 
@@ -107,10 +108,10 @@ def test_denied_stops_retrying(backend):
         client.stopped.set()
 
 
-@pytest.fixture
-def live_student(backend):
+@contextmanager
+def connected_student(backend, pc_id):
     api, url, secret = backend
-    client = Client("PC-01", url, secret)
+    client = Client(pc_id, url.rsplit("/", 1)[0] + "/" + pc_id, secret)
     thread = Thread(target=client.run, daemon=True)
     thread.start()
     s = Session()
@@ -133,13 +134,17 @@ def live_student(backend):
                 .raise_for_status()
                 .json()["notifications"]
             )
-            if notes:
-                break
+            for note in notes:
+                if note["payload"].get("request_id") != request["request_id"]:
+                    continue
+                assert note["pc_id"] == pc_id and note["type"] == request["type"]
+                if s.session_id is not None:
+                    assert note["payload"]["session_id"] == s.session_id
+                return note["id"]
             time.sleep(0.05)
-        assert notes and notes[0]["type"] == request["type"]
-        if s.session_id is not None:
-            assert notes[0]["payload"]["session_id"] == s.session_id
-        return notes[0]["id"]
+        pytest.fail(
+            f"{pc_id}: {request['type']} did not appear in pending notifications"
+        )
 
     try:
         outbox = receive("online")
@@ -150,6 +155,64 @@ def live_student(backend):
     finally:
         client.stopped.set()
         thread.join(3)
+
+
+@pytest.fixture
+def live_student(backend):
+    with connected_student(backend, "PC-01") as source:
+        yield source
+
+
+def test_move_session_dismisses_source_requests(live_student, backend):
+    api, source, receive, submit = live_student
+    with connected_student(backend, "PC-02") as (
+        _,
+        target,
+        receive_target,
+        submit_target,
+    ):
+        api.post(
+            "pcs/PC-01/session/start",
+            json={
+                "student_no": "0001",
+                "student_name": "Test A",
+                "duration_minutes": 10,
+            },
+        ).raise_for_status()
+        initial = receive("message")
+        sid = source.session_id
+        assert sid and source.status == "active" and target.status == "locked"
+        extension = submit(source.request("extend_request", reason="Test", minutes=10))
+        usb = submit(source.request("usb_write_request", reason="Test", drive="E:"))
+        assert extension != usb
+
+        moved = (
+            api.post("pcs/PC-01/session/move", json={"target_pc_id": "PC-02"})
+            .raise_for_status()
+            .json()["session"]
+        )
+        assert moved["id"] == sid and moved["pc_id"] == "PC-02"
+        assert receive("message")["status"] == "locked"
+        assert source.session_id is None and not source.pending and not source.student
+        snapshot = receive_target("message")
+        assert snapshot["student_no"] == initial["student_no"] == "0001"
+        assert target.session_id == sid and target.status == "active"
+        assert (
+            0
+            < target.seconds
+            == moved["remaining_seconds"]
+            <= initial["remaining_seconds"]
+        )
+        assert not target.usb_approved and not target.pending
+
+        notes = api.get("notifications").raise_for_status().json()["notifications"]
+        statuses = {n["id"]: n["status"] for n in notes if n["pc_id"] == "PC-01"}
+        assert statuses[extension] == statuses[usb] == "dismissed"
+        # The same student can submit fresh requests at the destination.
+        new_id = submit_target(
+            target.request("extend_request", reason="Test", minutes=10)
+        )
+        assert new_id not in (extension, usb)
 
 
 def test_approval_lifecycle(live_student):
