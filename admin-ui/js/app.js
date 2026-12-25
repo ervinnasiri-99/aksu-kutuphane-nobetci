@@ -1,4 +1,4 @@
-/* Aksu Uçak Bakım Teknolojileri MTAL — LUMOS Admin UI Logic */
+/* Aksu Uçak Bakım Teknolojileri MTAL — LUMOS Admin UI Logic (Zero-Emoji SVG Edition) */
 const state = {
   token: localStorage.getItem("aksu_token") || "",
   operator: null,
@@ -7,12 +7,21 @@ const state = {
   selectedPcId: null,
   watchingPcId: null,
   ws: null,
-  modalMode: "start", // start | extend
+  modalMode: "start",
   selectedDuration: 40,
 };
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+const SVG = {
+  play: `<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>`,
+  plus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+  pause: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`,
+  wifiOff: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/><path d="M10.71 5.05A16 16 0 0 1 22.58 9"/><path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>`,
+  monitor: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="4" width="18" height="12" rx="2"/><rect x="9" y="18" width="6" height="2" rx="1"/></svg>`,
+  user: `<svg class="ico-xxs" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6"/></svg>`,
+};
 
 function fmtTime(sec) {
   sec = Math.max(0, Math.floor(sec || 0));
@@ -58,9 +67,8 @@ async function api(path, opts = {}) {
 
 function getPcStatus(pc) {
   if (pc.session) {
-    if (pc.session.status === "paused") return "paused";
+    if (pc.session.status === "paused" || pc.session.status === "expired_locked") return "paused";
     if (pc.session.status === "active") return "active";
-    if (pc.session.status === "expired_locked") return "paused";
   }
   if (!pc.online) return "offline";
   return "available";
@@ -70,7 +78,7 @@ function renderTopbar() {
   const total = state.pcs.length || 8;
   const active = state.pcs.filter((p) => p.session && p.session.status === "active").length;
   const pct = Math.round((active / total) * 100);
-  $("#top-occupancy").innerHTML = `${active}/${total} <span class="pct-cyan">(${pct}%)</span>`;
+  $("#top-occupancy").innerHTML = `${active}/${total} <span class="pct-red">(${pct}%)</span>`;
 
   const pending = state.notifications.filter((n) => n.status === "pending").length;
   const badge = $("#notif-badge");
@@ -99,24 +107,24 @@ function renderFloor() {
     if (filt !== "all" && st !== filt) continue;
 
     const isSel = state.selectedPcId === pc.pc_id;
-    const badgeIcon = st === "active" ? "▶" : st === "available" ? "+" : st === "paused" ? "⏸" : "✕";
+    const badgeSvg = st === "active" ? SVG.play : st === "available" ? SVG.plus : st === "paused" ? SVG.pause : SVG.wifiOff;
 
     let bodyHtml = "";
     if (st === "available") {
-      bodyHtml = `<div class="pc-center-avail"><div class="mon-ico">🖥</div><div>Boş</div></div>`;
+      bodyHtml = `<div class="pc-center-avail">${SVG.monitor}<span>Boş</span></div>`;
     } else if (st === "offline") {
       bodyHtml = `<div><div class="pc-timer offline">Bağlantı Koptu</div><div class="pc-sub">Sinyal alınamıyor</div></div>`;
     } else {
       const rem = pc.session.unlimited ? "SINIRSIZ" : fmtTime(pc.session.remaining_seconds);
-      const sub = pc.session.status === "paused" ? "Duraklatıldı" : pc.session.status === "expired_locked" ? "Süre Doldu (Kilitli)" : "Kalan Süre";
+      const sub = pc.session.status === "paused" ? "Duraklatıldı" : pc.session.status === "expired_locked" ? "Süre Doldu" : "Kalan Süre";
       bodyHtml = `
         <div>
           <div class="pc-timer ${st === "paused" ? "paused" : ""}">${rem}</div>
-          <div class="pc-sub">${sub}</div>
+          <div class="pc-sub ${st === "paused" ? "paused" : ""}">${sub}</div>
         </div>
         <div class="pc-card-foot">
-          <span class="truncate">👤 ${pc.session.student_name}</span>
-          <span class="pc-tag ${pc.usb_write_enabled ? "usb" : ""}">${pc.usb_write_enabled ? "USB Yazma" : (pc.session.class_name || "Öğrenci")}</span>
+          <span class="pc-user-cell truncate">${SVG.user}<span class="truncate">${pc.session.student_name}</span></span>
+          <span class="pc-tag ${pc.usb_write_enabled ? "usb" : ""}">${pc.usb_write_enabled ? "USB" : (pc.session.class_name || "MTAL")}</span>
         </div>
       `;
     }
@@ -125,7 +133,7 @@ function renderFloor() {
       <div class="pc-card ${st} ${isSel ? "selected" : ""} ${pc.tamper_active ? "tamper" : ""}" data-pc="${pc.pc_id}">
         <div class="pc-card-top">
           <span class="pc-name">${pc.pc_id}</span>
-          <span class="pc-badge ${st}">${badgeIcon}</span>
+          <span class="pc-badge ${st}">${badgeSvg}</span>
         </div>
         ${bodyHtml}
       </div>
@@ -163,36 +171,34 @@ function renderDrawer() {
   $("#drawer-pc-id").textContent = pc.pc_id;
   const stLine = $("#drawer-status-line");
   stLine.className = `status-line ${st}`;
-  stLine.textContent =
-    st === "active" ? "● Aktif Oturum" :
-    st === "paused" ? "● Duraklatıldı / Süre Doldu" :
-    st === "available" ? "● Boş (Kullanıma Hazır)" : "● Bağlantı Yok";
+  const dotCls = st === "active" ? "green" : st === "paused" ? "amber" : st === "available" ? "cyan" : "red";
+  const stLabel = st === "active" ? "Aktif Oturum" : st === "paused" ? "Duraklatıldı" : st === "available" ? "Boş (Hazır)" : "Bağlantı Koptu";
+  stLine.innerHTML = `<i class="dot ${dotCls}"></i> ${stLabel}`;
 
   $("#drawer-tamper-box").classList.toggle("hidden", !pc.tamper_active);
 
   const sess = pc.session;
   $("#drawer-timer").textContent = sess ? (sess.unlimited ? "SINIRSIZ" : fmtTime(sess.remaining_seconds)) : "00:00:00";
-  $("#drawer-ends-at").textContent = sess && sess.ends_at ? `Bitiş: ${fmtClock(sess.ends_at)}` : (sess?.unlimited ? "Açık Oturum" : "Oturum yok");
+  $("#drawer-ends-at span").textContent = sess && sess.ends_at ? `Bitiş: ${fmtClock(sess.ends_at)}` : (sess?.unlimited ? "Açık Oturum" : "Oturum yok");
   $("#drawer-started").textContent = sess ? fmtClock(sess.started_at) : "—";
   $("#drawer-student").textContent = sess ? sess.student_name : "—";
-  $("#drawer-class-no").textContent = sess ? `${sess.class_name || "-"} / ${sess.student_no || "-"}` : "—";
+  $("#drawer-class-no").textContent = sess ? `${sess.class_name || "-"} • No: ${sess.student_no || "-"}` : "—";
   $("#drawer-window").textContent = pc.active_window || "—";
 
   const usbBtn = $("#btn-toggle-usb");
   usbBtn.classList.toggle("on", Boolean(pc.usb_write_enabled));
-  usbBtn.textContent = pc.usb_write_enabled ? "Yazma Açık (Kapat)" : "Salt Okunur (İzin Ver)";
+  usbBtn.textContent = pc.usb_write_enabled ? "Yazma Açık" : "Salt Okunur";
 
-  $("#drawer-heartbeat").textContent = pc.online
-    ? `♥ Çevrimiçi • CPU %${Math.round(pc.cpu_pct)} • RAM %${Math.round(pc.ram_pct)}`
-    : "♡ Bağlantı yok (Çevrimdışı)";
+  $("#drawer-heartbeat-text").textContent = pc.online
+    ? `Çevrimiçi • CPU %${Math.round(pc.cpu_pct)} • RAM %${Math.round(pc.ram_pct)}`
+    : "Bağlantı yok (Çevrimdışı)";
 
   const hasSess = Boolean(sess);
   $("#btn-drawer-start").classList.toggle("hidden", hasSess);
   $(".drawer-actions-primary").classList.toggle("hidden", !hasSess);
   $("#btn-drawer-move").classList.toggle("hidden", !hasSess);
-  $("#btn-drawer-end").classList.toggle("hidden", !hasSess);
   if (hasSess) {
-    $("#btn-drawer-pause").textContent = sess.status === "paused" ? "▶ Devam Et" : "⏸ Duraklat";
+    $("#pause-btn-label").textContent = sess.status === "paused" ? "Devam Et" : "Duraklat";
   }
 }
 
@@ -321,7 +327,6 @@ function renderProcessesModal(pc) {
   });
 }
 
-// ---------- Data Loaders ----------
 async function refreshFloor() {
   const [pcsRes, notifRes] = await Promise.all([api("/api/pcs"), api("/api/notifications?status=pending")]);
   state.pcs = pcsRes.pcs;
@@ -335,7 +340,7 @@ async function loadAnalytics() {
     <div class="kpi-card"><span>Son 30 Gün Oturum</span><strong>${sum.total_sessions}</strong></div>
     <div class="kpi-card"><span>Toplam Kullanım (dk)</span><strong>${sum.total_minutes}</strong></div>
     <div class="kpi-card"><span>Kayıtlı Öğrenci</span><strong>${sum.total_students}</strong></div>
-    <div class="kpi-card"><span>Güvenlik / Tamper Alarmı</span><strong style="color:${sum.tamper_count ? "#ef4444" : "#10b981"}">${sum.tamper_count}</strong></div>
+    <div class="kpi-card"><span>Güvenlik / Tamper Alarmı</span><strong style="color:${sum.tamper_count ? "#e5485d" : "#14b88a"}">${sum.tamper_count}</strong></div>
   `;
   const renderBars = (el, items, labelKey) => {
     const max = Math.max(1, ...items.map((i) => i.sessions));
@@ -366,7 +371,7 @@ async function loadStudents() {
   const res = await api(`/api/students?q=${encodeURIComponent(q)}&limit=200`);
   $("#students-table tbody").innerHTML = res.students.map((s) => `
     <tr><td>${s.student_no}</td><td>${s.full_name}</td><td>${s.class_name}</td></tr>
-  `).join("") || `<tr><td colspan="3" class="muted">Kayıtlı öğrenci yok. e-Okul .xls listesini içe aktarabilirsiniz.</td></tr>`;
+  `).join("") || `<tr><td colspan="3" class="muted">Kayıtlı öğrenci yok.</td></tr>`;
 
   if (state.operator?.role === "admin") {
     const ops = await api("/api/operators");
@@ -393,7 +398,6 @@ async function loadSettings() {
   $("#set-rules").value = (s.library_rules || []).join("\n");
 }
 
-// ---------- WebSocket ----------
 function connectWS() {
   if (!state.token) return;
   const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -427,12 +431,11 @@ function connectWS() {
     }
   };
   ws.onclose = () => {
-    $("#ws-status-text").textContent = "Yeniden bağlanıyor...";
+    $("#ws-status-text").textContent = "Bağlanıyor...";
     setTimeout(connectWS, 3000);
   };
 }
 
-// Local 1-second countdown visual tick
 setInterval(() => {
   const now = new Date();
   $("#top-clock").textContent = now.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
@@ -446,12 +449,11 @@ setInterval(() => {
   if (dirty) renderFloor();
 }, 1000);
 
-// ---------- Auth & Boot ----------
 function applyRoleUI() {
   const isAdmin = state.operator?.role === "admin";
   $$(".admin-only").forEach((el) => el.classList.toggle("hidden", !isAdmin));
   $("#op-name").textContent = state.operator.full_name;
-  $("#op-role").textContent = isAdmin ? "Yönetici (Öğretmen)" : "Nöbetçi Öğrenci";
+  $("#op-role").textContent = isAdmin ? "Yönetici" : "Nöbetçi";
   $("#op-avatar").textContent = (state.operator.full_name || "A")[0].toUpperCase();
 }
 
@@ -479,7 +481,26 @@ async function boot() {
   }
 }
 
-// ---------- Event Listeners ----------
+// Dropdown toggles
+$("#btn-bulk-menu").addEventListener("click", (e) => { e.stopPropagation(); $("#bulk-menu").classList.toggle("hidden"); });
+$("#btn-drawer-more").addEventListener("click", (e) => { e.stopPropagation(); $("#drawer-more-menu").classList.toggle("hidden"); });
+document.addEventListener("click", () => {
+  $("#bulk-menu").classList.add("hidden");
+  $("#drawer-more-menu").classList.add("hidden");
+});
+
+// Grid / List toggle
+$("#btn-view-grid").addEventListener("click", () => {
+  $("#pc-grid").classList.remove("list-mode");
+  $("#btn-view-grid").classList.add("active");
+  $("#btn-view-list").classList.remove("active");
+});
+$("#btn-view-list").addEventListener("click", () => {
+  $("#pc-grid").classList.add("list-mode");
+  $("#btn-view-list").classList.add("active");
+  $("#btn-view-grid").classList.remove("active");
+});
+
 $("#login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("#login-error").classList.add("hidden");
@@ -510,7 +531,7 @@ $$(".rail-btn").forEach((btn) => {
     btn.classList.add("active");
     const view = btn.dataset.view;
     $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
-    const titles = { floor: "Canlı Salon", analytics: "Raporlar ve İstatistikler", students: "Öğrenciler ve Nöbetçiler", settings: "Ayarlar" };
+    const titles = { floor: "Canlı Salon", analytics: "Raporlar", students: "Öğrenciler", settings: "Ayarlar" };
     $("#topbar-view-title").textContent = titles[view];
     if (view === "analytics") loadAnalytics();
     if (view === "students") loadStudents();
@@ -657,7 +678,6 @@ $("#btn-stop-screen").addEventListener("click", async () => {
   $("#modal-screen").classList.add("hidden");
 });
 
-// Bulk Actions
 $("#btn-broadcast").addEventListener("click", () => {
   openPromptModal("Tüm Bilgisayarlara Duyuru", `<label class="field"><span>Duyuru Metni</span><textarea id="bc-body" rows="3" placeholder="Örn: Kütüphane 5 dakika sonra kapanacaktır."></textarea></label>`, async () => {
     await api("/api/pcs/bulk", { method: "POST", body: { action: "broadcast_message", title: "Kütüphane Duyurusu", body: $("#bc-body").value, level: "warning" } });
@@ -668,7 +688,6 @@ $("#btn-bulk-wol").addEventListener("click", async () => { await api("/api/pcs/b
 $("#btn-bulk-cleanup").addEventListener("click", async () => { await api("/api/pcs/bulk", { method: "POST", body: { action: "cleanup_all" } }); toast("Tüm PC'lere gün sonu temizliği komutu gönderildi"); });
 $("#btn-bulk-shutdown").addEventListener("click", async () => { await api("/api/pcs/bulk", { method: "POST", body: { action: "shutdown_all" } }); toast("Tüm PC'lere kapatma komutu gönderildi"); });
 
-// Students, Import, Reports & Settings
 $("#student-search").addEventListener("input", loadStudents);
 $("#add-student-form").addEventListener("submit", async (e) => {
   e.preventDefault();

@@ -31,3 +31,6 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+
+pxe-deploy/iventoy*
+pxe-deploy/lan-share/
