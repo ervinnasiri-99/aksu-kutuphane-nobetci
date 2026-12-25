@@ -74,8 +74,10 @@ powercfg /change standby-timeout-ac 0
 powercfg /change hibernate-timeout-ac 0
 Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power" -Name "HiberbootEnabled" -Value 0 -Type DWord
 
-# 5. Sonraki açılışlarda şifresiz otomatik 'Ogrenci' girişi
-Write-Host "[5/5] 'Ogrenci' hesabı için otomatik giriş yapılandırılıyor..."
+# 5. Sonraki açılışlarda şifresiz otomatik 'Ogrenci' girişi ve parola süresi sınırsız
+Write-Host "[5/5] 'Ogrenci' hesabı otomatik giriş ve parola politikaları yapılandırılıyor..."
+Set-LocalUser -Name "Ogrenci" -PasswordNeverExpires $true -ErrorAction SilentlyContinue
+Set-LocalUser -Name "Yonetici" -PasswordNeverExpires $true -ErrorAction SilentlyContinue
 $winlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
 Set-ItemProperty -Path $winlogon -Name "AutoAdminLogon" -Value "1"
 Set-ItemProperty -Path $winlogon -Name "DefaultUserName" -Value "Ogrenci"
