@@ -28,6 +28,7 @@ class Session:
     session_id: int | None = None
     student: str = ""
     seconds: int = 0
+    budget: int = 0
     since: float = 0
     unlimited: bool = False
     usb_approved: bool = False
@@ -35,12 +36,17 @@ class Session:
     rules: tuple[str, ...] = ()
     pending: dict[str, tuple[str, float]] = field(default_factory=dict)
 
+    def retry_in(self, kind, now):
+        previous = self.pending.get(kind)
+        return max(0, math.ceil(30 - (now - previous[1]))) if previous else 0
+
     def track(self, request, now):
         kind = request["type"]
-        previous = self.pending.get(kind)
-        if previous and now - previous[1] < 30:
+        if self.retry_in(kind, now):
             raise ValueError(f"{REQUEST_NAMES[kind]} talebiniz zaten iletildi.")
         request["request_id"] = uuid4().hex
+        if kind in ("extend_request", "usb_write_request"):
+            request["session_id"] = self.session_id
         self.pending[kind] = (request["request_id"], now)
 
     def result(self, msg):
@@ -81,6 +87,7 @@ class Session:
         self.session_id = None
         self.student = ""
         self.seconds = 0
+        self.budget = 0
         self.since = 0
         self.unlimited = False
         self.usb_approved = False
@@ -124,10 +131,16 @@ class Session:
             ):
                 del self.pending["extend_request"]
                 feedback = "Oturum süreniz uzatıldı."
+            seconds = duration(msg.get("remaining_seconds"))
+            added = seconds - self.remaining(now)
+            if not self.budget or self.unlimited:
+                self.budget = seconds
+            elif added > 5:
+                self.budget += added
             self.session_id = sid
             self.status = status
             self.student = clean(msg.get("student_name"), 48)
-            self.seconds = duration(msg.get("remaining_seconds"))
+            self.seconds = seconds
             self.since = now
             self.unlimited = msg.get("unlimited") is True
             self.usb_approved = msg.get("usb_write_enabled") is True

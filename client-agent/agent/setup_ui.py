@@ -5,7 +5,8 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
-from .kiosk_ui import AMBER, BG, CARD, CYAN, INK, MUTED, button, entry, label
+from .kiosk_ui import button, entry, label
+from .visuals import AMBER, BG, CARD, CYAN, FIELD, INK, LINE, MUTED, brand
 from .ws_client import Client, discover, endpoint
 
 COMPUTERS = tuple(f"PC-{n:02}" for n in range(1, 9))
@@ -19,29 +20,63 @@ class Setup(tk.Frame):
         root.protocol("WM_DELETE_WINDOW", self.cancel)
         self.pack(fill="both", expand=True)
         self.result = None
+        self.server = server
         self.client = None
         self.scans = queue.Queue()
         self.after_id = None
         self.feedback = tk.StringVar(root)
         self.allow = tk.BooleanVar(root, False)
 
-        label(self, "AKSU    /    KÜTÜPHANE", 10, CYAN, True).pack(anchor="w")
-        label(self, "Öğrenci bilgisayarı", 21, bold=True).pack(anchor="w", pady=(0, 12))
+        brand(self).pack(anchor="w", pady=(0, 10))
+        label(self, "Sunucuya bağlan", 20, bold=True).pack(anchor="w", pady=(0, 12))
 
-        panel = tk.Frame(self, bg=CARD, padx=20, pady=14)
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        style.configure(
+            "Aksu.TCombobox",
+            fieldbackground=FIELD,
+            foreground=INK,
+            background=FIELD,
+            arrowcolor=CYAN,
+            bordercolor=LINE,
+            darkcolor=LINE,
+            lightcolor=LINE,
+            padding=5,
+        )
+        style.map(
+            "Aksu.TCombobox",
+            fieldbackground=[("readonly", FIELD)],
+            foreground=[("readonly", INK)],
+            bordercolor=[("focus", CYAN)],
+        )
+        panel = tk.Frame(
+            self,
+            bg=CARD,
+            padx=20,
+            pady=14,
+            highlightthickness=1,
+            highlightbackground=LINE,
+        )
         panel.pack(fill="x")
         row = tk.Frame(panel, bg=CARD)
         row.pack(fill="x")
         label(row, "Bilgisayar", 10, MUTED).pack(side="left")
         self.pc = ttk.Combobox(
-            row, values=COMPUTERS, state="readonly", width=9, font=("Segoe UI", 11)
+            row,
+            values=COMPUTERS,
+            state="readonly",
+            width=9,
+            font=("Segoe UI", 11),
+            style="Aksu.TCombobox",
         )
         self.pc.set(pc)
         self.pc.pack(side="left", padx=12)
         self.scan_button = button(row, "Sunucu ara", self.scan)
         self.scan_button.pack(side="right")
         label(panel, "Sunucu adresi", 10, MUTED).pack(anchor="w", pady=(10, 4))
-        self.address = ttk.Combobox(panel, width=36, font=("Segoe UI", 12))
+        self.address = ttk.Combobox(
+            panel, width=36, font=("Segoe UI", 12), style="Aksu.TCombobox"
+        )
         self.address.set(server)
         self.address.pack(fill="x", ipady=3)
         label(panel, "Örnek  wss://kutuphane.okul:8443", 9, MUTED).pack(anchor="w")
@@ -49,7 +84,7 @@ class Setup(tk.Frame):
         self.secret.configure(show="•")
         self.secret.bind("<Return>", lambda _: self.connect())
         label(panel, "Anahtar bu bilgisayara kaydedilmez.", 9, MUTED).pack(anchor="w")
-        tk.Checkbutton(
+        self.check = tk.Checkbutton(
             panel,
             text="İzole test ağında şifresiz bağlantıya izin ver",
             variable=self.allow,
@@ -59,7 +94,8 @@ class Setup(tk.Frame):
             activebackground=CARD,
             activeforeground=CYAN,
             font=("Segoe UI", 10),
-        ).pack(anchor="w", pady=(10, 0))
+        )
+        self.check.pack(anchor="w", pady=(10, 0))
 
         label(
             self,
@@ -75,6 +111,7 @@ class Setup(tk.Frame):
         actions.pack(fill="x")
         self.demo_button = button(actions, "Demo aç", self.demo)
         self.demo_button.pack(side="left")
+        self.abort = button(actions, "Vazgeç", self.abort_connection)
         self.go = button(actions, "Bağlan    →", self.connect, True)
         self.go.pack(side="right")
         self.address.focus_set()
@@ -84,12 +121,13 @@ class Setup(tk.Frame):
         self.scan_button.configure(state="disabled")
         self.go.configure(state="disabled")
         self.feedback.set("Yerel ağda sunucu aranıyor…")
+        scans = self.scans
 
         def worker():
             try:
-                self.scans.put(discover(pc))
+                scans.put(discover(pc))
             except OSError:
-                self.scans.put(None)
+                scans.put(None)
 
         threading.Thread(target=worker, daemon=True).start()
         self.after_id = self.after(100, self.scan_result)
@@ -119,7 +157,8 @@ class Setup(tk.Frame):
             return
         pc = self.pc.get()
         try:
-            url = endpoint(self.address.get().strip(), pc, self.allow.get())
+            self.server = self.address.get().strip()
+            url = endpoint(self.server, pc, self.allow.get())
             self.client = Client(pc, url, self.secret.get())
         except ValueError as exc:
             self.feedback.set(str(exc))
@@ -130,6 +169,16 @@ class Setup(tk.Frame):
         threading.Thread(target=self.client.run, daemon=True).start()
         self.after_id = self.after(100, self.check_connection)
 
+    def abort_connection(self):
+        if self.after_id:
+            self.after_cancel(self.after_id)
+            self.after_id = None
+        self.client.stopped.set()
+        self.client = None
+        self.controls(True)
+        self.feedback.set("Bağlantı denemesi iptal edildi.")
+        self.secret.focus_set()
+
     def controls(self, enabled):
         state = "normal" if enabled else "disabled"
         for control in (
@@ -138,9 +187,16 @@ class Setup(tk.Frame):
             self.go,
             self.demo_button,
             self.scan_button,
+            self.check,
         ):
             control.configure(state=state)
         self.pc.configure(state="readonly" if enabled else "disabled")
+        if enabled:
+            self.abort.pack_forget()
+            self.go.pack(side="right")
+        else:
+            self.go.pack_forget()
+            self.abort.pack(side="right")
 
     def check_connection(self):
         self.after_id = None

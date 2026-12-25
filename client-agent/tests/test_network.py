@@ -10,6 +10,15 @@ from agent import ws_client
 from agent.ws_client import Client, discover, endpoint
 
 
+@pytest.mark.parametrize("kind", ["extend_request", "usb_write_request"])
+def test_request_bound_to_active_session(kind):
+    request = {"type": kind, "session_id": 7}
+    assert ws_client.current_request(request, "active", 7)
+    assert not ws_client.current_request(request, "active", 8)
+    assert not ws_client.current_request(request, "paused", 7)
+    assert not ws_client.current_request(request, "locked", None)
+
+
 def test_address():
     assert endpoint("wss://example.org/", "PC-01") == "wss://example.org/ws/agent/PC-01"
     for address in (

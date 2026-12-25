@@ -18,7 +18,7 @@ Demoda örnek olarak `1234` girin. Talepler bilgisayarda otomatik onaylanır. A�
 
 ## Sunucuya bağlanma
 
-İstemci 1.1, sunucunun `94240cf` güncellemesini gerektirir. Bağlantı anahtarı WebSocket açılışında `Authorization: Bearer` başlığında iletilir. Erişim reddedilirse otomatik denemeler durur. Başlangıçta bağlantı ekranında anahtarı düzeltip yeniden deneyebilirsiniz. Kaynak koddan bu ekranı açmak için `python -m agent --setup` kullanın.
+İstemci 1.2, sunucunun `94240cf` güncellemesini gerektirir. Bağlantı anahtarı WebSocket açılışında `Authorization: Bearer` başlığında iletilir. Erişim reddedilirse otomatik denemeler durur. Başlangıç ekranında **Vazgeç** ile bağlantı denemesini iptal edebilirsiniz. Bağlantı kesilirse **Bağlantı ayarları** ile adresi ve anahtarı uygulamayı kapatmadan değiştirin. Kaynak koddan bu ekranı açmak için `python -m agent --setup` kullanın.
 
 ### Ortam değişkenleriyle başlatma
 
@@ -39,6 +39,10 @@ $env:AKSU_AGENT_SECRET = [System.Net.NetworkCredential]::new('', (Read-Host 'Sun
 İstemci her 5 saniyede oturum ekranının durumunu ve CPU / RAM kullanımını gönderir. Bağlantı kesilince öğrenci bilgileri ekrandan kalkar. İstemci 1–30 saniye aralıklarla yeniden bağlanır ve sunucudan güncel durumu alır. Eski talepler otomatik tekrarlanmaz.
 
 ### Talep ve süre göstergeleri
+
+Süre çubuğu istemcinin o bağlantıda gördüğü ilk süreye ve ek sürelere göre kalan payı gösterir. Önceki bağlantıda geçen süre hesaba katılmaz. Duraklatma çubuğu dondurur. Sınırsız oturumda çubuk gizlenir.
+
+**Duyurular** düğmesiyle son 10 duyuruya ulaşabilirsiniz. Bu liste oturum değiştiğinde, kapandığında veya bağlantı kesildiğinde temizlenir. Açık talep formunun metni panel küçültüldüğünde ve aynı etkin oturum yenilendiğinde korunur. Duraklatma veya oturum değişikliği taslağı siler.
 
 Her talebin ayrı bir kimliği vardır. Aynı türdeki talebi yeniden göndermek için 30 saniye beklenir. Ret gelirse gerekçe gösterilir ve öğrenci hemen tekrar talep oluşturabilir. Panel küçültülmüşse sonuç geldiğinde açılır. Oturum sayacı son 5 dakikada sarıya, son 1 dakikada kırmızıya döner. Süreli USB onayı ayrı bir sayaçla gösterilir. Saat dilimi içermeyen sunucu tarihleri için bilgisayarlarda aynı yerel saati kullanın.
 

@@ -6,9 +6,65 @@ import tkinter as tk
 from tkinter import font
 
 from .session import DURATIONS, REQUEST_NAMES, Session, clean
+from .visuals import (
+    AMBER,
+    BG,
+    CARD,
+    CYAN,
+    FIELD,
+    GREEN,
+    INK,
+    LINE,
+    MUTED,
+    RED,
+    TimeBar,
+    brand,
+    route,
+)
 
-BG, CARD, FIELD = "#0b0e11", "#151c23", "#212d37"
-INK, MUTED, CYAN, AMBER = "#f1f7fa", "#a6b9c7", "#27cee7", "#ffcb79"
+DEFAULT_RULES = (
+    "Bilgisayarı ders, araştırma ve ödev için kullanın.",
+    "Sessiz çalışın ve diğer öğrencilere saygılı olun.",
+    "Süreniz bitmeden dosyalarınızı kaydedin.",
+)
+
+
+def rules_view(parent, rules, height):
+    box = tk.Frame(parent, bg=parent["bg"])
+    text = tk.Text(
+        box,
+        bg=box["bg"],
+        fg=MUTED,
+        font=("Segoe UI", 11),
+        width=46,
+        height=height,
+        wrap="word",
+        spacing3=7,
+        bd=0,
+        highlightthickness=0,
+        cursor="arrow",
+        takefocus=True,
+    )
+    text.tag_configure("index", foreground=CYAN, font=("Consolas", 11, "bold"))
+    text.tag_configure("rule", lmargin2=33)
+    for i, rule in enumerate(rules or DEFAULT_RULES, 1):
+        if i > 1:
+            text.insert("end", "\n")
+        text.insert("end", f"{i:02}  ", "index")
+        text.insert("end", rule, "rule")
+    text.configure(state="disabled")
+    scroll = tk.Scrollbar(box, command=text.yview, width=12)
+
+    def scroll_state(start, end):
+        if float(start) == 0 and float(end) >= 1:
+            scroll.pack_forget()
+        elif not scroll.winfo_manager():
+            scroll.pack(side="right", fill="y")
+        scroll.set(start, end)
+
+    text.configure(yscrollcommand=scroll_state)
+    text.pack(side="left", fill="both", expand=True)
+    return box
 
 
 def label(parent, text, size=11, color=INK, bold=False, **options):
@@ -72,6 +128,12 @@ class Window:
         self.denied = False
         self.feedback = tk.StringVar(root)
         self.timer = tk.StringVar(root)
+        self.clock = tk.StringVar(root)
+        self.progress = None
+        self.poll_id = None
+        self.retry_setup = False
+        self.request_buttons = {}
+        self.announcement_log = []
         self.usb_timer = tk.StringVar(root)
         self.countdown = None
         self.notice = None
@@ -84,6 +146,8 @@ class Window:
     def render(self):
         r, s = self.root, self.session
         self.countdown = None
+        self.progress = None
+        self.request_buttons.clear()
         for child in r.winfo_children():
             if not isinstance(child, tk.Toplevel):
                 child.destroy()
@@ -94,87 +158,111 @@ class Window:
             r.overrideredirect(False)
             r.attributes("-topmost", False)
             r.attributes("-fullscreen", True)
+        compact = r.winfo_screenwidth() < 940 or r.winfo_screenheight() < 640
         header = tk.Frame(r, bg=BG)
-        header.pack(fill="x", padx=38, pady=25)
-        label(header, "✈   AKSU   /   KÜTÜPHANE", 14, CYAN, True).pack(side="left")
-        status = "ÇEVRİMİÇİ" if self.outbox else "BAĞLANIYOR"
+        header.pack(fill="x", padx=22 if compact else 44, pady=12 if compact else 22)
+        brand(header).pack(side="left")
+        button(header, "Çıkış", r.destroy).pack(side="right", padx=(16, 0))
+        status, color = "Çevrimiçi", GREEN
         if not self.client:
-            status = "DEMO"
+            status, color = "Demo", CYAN
         elif self.denied:
-            status = "ERİŞİM REDDEDİLDİ"
-        button(header, "Çıkış", r.destroy).pack(side="right", padx=(18, 0))
-        label(header, f"●   {status}     /     {self.pc}", 11, MUTED, True).pack(
-            side="right"
+            status, color = "Erişim reddedildi", RED
+        elif not self.outbox:
+            status, color = "Bağlanıyor", AMBER
+        label(header, f"●  {status}", 10, color, True).pack(side="right")
+        tk.Frame(r, height=1, bg=LINE).pack(fill="x")
+
+        footer = tk.Frame(r, bg=BG)
+        footer.pack(
+            side="bottom",
+            fill="x",
+            padx=24 if compact else 44,
+            pady=12 if compact else 20,
         )
-        panel = tk.Frame(r, bg=BG)
-        panel.place(relx=0.5, rely=0.51, anchor="center")
-        info = tk.Frame(panel, bg=BG)
-        info.pack(side="left", padx=(0, 50))
-        label(info, "AKSU UÇAK BAKIM TEKNOLOJİLERİ MTAL", 10, CYAN, True).pack(
-            anchor="w"
+        label(footer, "", 11, MUTED, True, textvariable=self.clock).pack(side="right")
+        if compact:
+            button(footer, "Kütüphane kuralları", self.show_rules).pack(side="left")
+        else:
+            label(footer, "Aksu Uçak Bakım Teknolojileri MTAL", 10, MUTED).pack(
+                side="left"
+            )
+        if self.client and not self.outbox:
+            button(footer, "Bağlantı ayarları", self.reconfigure).pack(
+                side="right", padx=12
+            )
+
+        self.panel = panel = tk.Frame(r, bg=BG)
+        panel.pack(expand=True)
+        if not compact:
+            info = tk.Frame(panel, bg=BG)
+            info.pack(side="left", padx=(0, 64))
+            route(info).pack(anchor="w", pady=(0, 12))
+            title = "Kısa bir mola" if s.status == "paused" else "Hoş geldiniz"
+            tk.Label(
+                info, text=title, font=(self.display, 30, "bold"), bg=BG, fg=INK
+            ).pack(anchor="w")
+            label(info, "Kütüphane kuralları", 12, INK, True).pack(
+                anchor="w", pady=(20, 10)
+            )
+            rules_view(info, s.rules, 9).pack(anchor="w", fill="x")
+
+        card = tk.Frame(
+            panel,
+            bg=CARD,
+            padx=22 if compact else 32,
+            pady=14 if compact else 26,
+            highlightbackground=LINE,
+            highlightthickness=1,
         )
-        title = "Oturum beklemede" if s.status == "paused" else "Hoş geldiniz"
-        tk.Label(info, text=title, font=(self.display, 28, "bold"), bg=BG, fg=INK).pack(
-            anchor="w", pady=(4, 24)
-        )
-        label(info, "Kütüphane kuralları", 12, INK, True).pack(anchor="w", pady=(0, 8))
-        rules = tk.Text(
-            info,
-            bg=BG,
-            fg=MUTED,
-            font=("Segoe UI", 11),
-            width=44,
-            height=10,
-            wrap="word",
-            spacing3=9,
-            bd=0,
-            highlightthickness=0,
-        )
-        rules.pack(side="left")
-        scroll = tk.Scrollbar(info, command=rules.yview)
-        rules.configure(yscrollcommand=scroll.set)
-        rules.insert(
-            "1.0",
-            "\n".join(
-                f"{i:02}   {rule}"
-                for i, rule in enumerate(
-                    s.rules
-                    or (
-                        "Bilgisayarı ders, araştırma ve ödev için kullanın.",
-                        "Sessiz çalışın ve diğer öğrencilere saygılı olun.",
-                        "Süreniz bitmeden dosyalarınızı kaydedin.",
-                    ),
-                    1,
-                )
-            ),
-        )
-        rules.configure(state="disabled")
-        scroll.pack(side="left", fill="y")
-        card = tk.Frame(panel, bg=CARD, padx=28, pady=25)
         card.pack(side="left")
+        label(card, f"BİLGİSAYAR    /    {self.pc}", 10, CYAN, True).pack(anchor="w")
         if s.status == "paused":
-            label(card, "KALAN SÜRE", 10, CYAN, True).pack(anchor="w")
+            label(card, "Oturum duraklatıldı", 18, bold=True).pack(
+                anchor="w", pady=(4, 16)
+            )
+            label(card, "Kalan süre", 11, MUTED).pack(anchor="w")
             label(card, "", 26, bold=True, textvariable=self.timer).pack(anchor="w")
             label(card, "Devam etmek için nöbetçiye başvurun.", 11, MUTED).pack(pady=12)
         else:
-            label(card, "Oturum iste", 18, bold=True).pack(anchor="w")
+            label(card, "Öğrenci girişi", 19, bold=True).pack(anchor="w", pady=(3, 2))
             self.number = entry(card, "Okul numarası")
             self.durations(card)
             self.submit = button(card, "Oturum iste    →", self.login, True)
             if self.client and not self.outbox:
-                self.submit.configure(state="disabled")
-            self.submit.pack(fill="x", pady=(16, 6))
+                self.submit.configure(state="disabled", text="Bağlantı bekleniyor")
+                if self.denied:
+                    self.submit.configure(text="Bağlantı reddedildi")
+                self.number.configure(state="disabled")
+            else:
+                self.request_buttons["session_request"] = (
+                    self.submit,
+                    "Oturum iste    →",
+                )
+            self.submit.pack(fill="x", pady=(16, 4))
             self.number.bind("<Return>", lambda _: self.login())
             self.number.focus_set()
+        if not self.feedback.get() and s.status == "locked":
+            self.feedback.set(
+                "Talepler demoda otomatik onaylanır."
+                if not self.client
+                else "Talebinizi nöbetçi onayladığında oturum başlar."
+                if self.outbox
+                else "Sunucudan yanıt bekleniyor…"
+            )
         self.feedback_label(card)
-        label(r, "Oturum taleplerini nöbetçi onaylar.", 10, MUTED).pack(
-            side="bottom", pady=22
-        )
+        self.update_clock(time.monotonic())
+
+    def show_rules(self):
+        win = self.dialog("Kütüphane kuralları")
+        rules_view(win, self.session.rules, 12).pack(fill="both", expand=True, pady=15)
+        button(win, "Kapat", win.destroy, True).pack(fill="x")
 
     def durations(self, parent):
+        label(parent, "Süre seçin", 10, MUTED).pack(anchor="w", pady=(12, 0))
         self.minutes = tk.IntVar(parent, 40)
         row = tk.Frame(parent, bg=parent["bg"])
-        row.pack(fill="x", pady=(12, 0))
+        row.pack(fill="x", pady=(4, 0))
         for n in DURATIONS:
             tk.Radiobutton(
                 row,
@@ -240,8 +328,11 @@ class Window:
         )
         self.countdown = label(bar, "", 16, bold=True, textvariable=self.timer, width=9)
         self.countdown.pack(side="left", padx=10)
-        self.update_clock(time.monotonic())
         button(bar, "+" if self.mini else "−", self.toggle).pack(side="right")
+        if not self.session.unlimited:
+            self.progress = TimeBar(box)
+            self.progress.pack(fill="x", pady=(9, 0))
+        self.update_clock(time.monotonic())
         if not self.mini:
             button(bar, "×", r.destroy).pack(side="right", padx=4)
             label(box, self.session.student or "Aktif oturum", 11, wraplength=270).pack(
@@ -250,17 +341,21 @@ class Window:
             row = tk.Frame(box, bg=CARD)
             row.pack(fill="x")
             if not self.session.unlimited:
-                button(
+                extend = button(
                     row, "Süre iste", lambda: self.open_form("extend_request"), True
-                ).pack(side="left")
+                )
+                extend.pack(side="left")
+                self.request_buttons["extend_request"] = (extend, "Süre iste")
             if self.session.usb_approved:
                 label(row, "", 10, CYAN, True, textvariable=self.usb_timer).pack(
                     side="right"
                 )
             else:
-                button(
+                usb = button(
                     row, "USB izni iste", lambda: self.open_form("usb_write_request")
-                ).pack(side="right")
+                )
+                usb.pack(side="right")
+                self.request_buttons["usb_write_request"] = (usb, "USB izni iste")
             if self.form:
                 if self.form == "extend_request":
                     self.durations(box)
@@ -268,8 +363,12 @@ class Window:
                     self.drive = entry(box, "USB sürücüsü", "E:")
                 self.reason = entry(box, "Gerekçe")
                 self.reason.focus_set()
+                self.reason.bind("<Return>", lambda _: self.send_form())
                 button(box, "Gönder", self.send_form, True).pack(fill="x", pady=(8, 0))
             self.feedback_label(box)
+            self.history_button = button(box, self.history_title(), self.history)
+            self.history_button.pack(fill="x", pady=(0, 6))
+            self.update_pending(time.monotonic())
             if not self.client:
                 button(
                     box, "Demoyu bitir", lambda: self.message({"type": "session_end"})
@@ -287,9 +386,36 @@ class Window:
         r.geometry(f"+{self.pos[0]}+{self.pos[1]}")
 
     def toggle(self):
+        draft = self.draft() if not self.mini else getattr(self, "saved_draft", None)
         self.mini = not self.mini
+        self.saved_draft = draft if self.mini else None
         self.form = None
+        self.render_draft(None if self.mini else draft)
+
+    def draft(self):
+        if not self.form:
+            return None
+        choice = (
+            self.minutes.get() if self.form == "extend_request" else self.drive.get()
+        )
+        return self.form, self.reason.get(), choice
+
+    def render_draft(self, draft):
+        if draft:
+            kind, reason, choice = draft
+            if (kind == "extend_request" and self.session.unlimited) or (
+                kind == "usb_write_request" and self.session.usb_approved
+            ):
+                draft = None
+        self.form = draft[0] if draft else None
         self.render()
+        if draft:
+            self.reason.insert(0, reason)
+            if kind == "extend_request":
+                self.minutes.set(choice)
+            else:
+                self.drive.delete(0, "end")
+                self.drive.insert(0, choice)
 
     def open_form(self, kind):
         self.form = None if self.form == kind else kind
@@ -334,6 +460,7 @@ class Window:
             self.feedback.set(str(exc))
             return False
         self.outbox.put_nowait(msg)
+        self.update_pending(now)
         self.feedback.set("Gönderiliyor…")
         return True
 
@@ -356,22 +483,55 @@ class Window:
                 }
             )
 
-    def announce(self, msg):
+    def dialog(self, title):
         if self.notice and self.notice.winfo_exists():
             self.notice.destroy()
         self.notice = win = tk.Toplevel(self.root, bg=CARD, padx=24, pady=18)
-        win.title("Kütüphane duyurusu")
+        win.title(title)
         win.attributes("-topmost", True)
-        color = CYAN if msg.get("level") == "info" else AMBER
-        label(
+        win.bind("<Escape>", lambda _: win.destroy())
+        label(win, title, 15, CYAN, True, wraplength=450).pack(anchor="w")
+        return win
+
+    def history_title(self):
+        return f"Duyurular   ({len(self.announcement_log)})"
+
+    def history(self):
+        win = self.dialog("Oturum duyuruları")
+        messages = tk.Text(
             win,
+            width=46,
+            height=14,
+            bg=CARD,
+            fg=INK,
+            wrap="word",
+            font=("Segoe UI", 11),
+            bd=0,
+            highlightthickness=0,
+        )
+        messages.pack(fill="both", expand=True, pady=12)
+        messages.tag_configure("title", foreground=CYAN, font=("Segoe UI", 11, "bold"))
+        for stamp, title, body in reversed(self.announcement_log):
+            messages.insert("end", f"{stamp}    {title}\n", "title")
+            messages.insert("end", body + "\n\n")
+        if not self.announcement_log:
+            messages.insert("end", "Bu oturumda henüz duyuru yok.")
+        messages.configure(state="disabled")
+        button(win, "Kapat", win.destroy, True).pack(fill="x")
+
+    def announce(self, msg):
+        title, body = (
             clean(msg.get("title"), 80) or "Duyuru",
-            15,
-            color,
-            True,
-            wraplength=450,
-        ).pack(anchor="w")
-        label(win, clean(msg.get("body"), 600), 12, wraplength=450).pack(pady=14)
+            clean(msg.get("body"), 600),
+        )
+        if self.session.session_id is not None:
+            self.announcement_log.append((time.strftime("%H:%M"), title, body))
+            self.announcement_log = self.announcement_log[-10:]
+            if self.session.status == "active" and not self.mini:
+                self.history_button.configure(text=self.history_title())
+        win = self.dialog(title)
+        color = INK if msg.get("level") == "info" else AMBER
+        label(win, body, 12, color, wraplength=450).pack(pady=14)
         button(win, "Tamam", win.destroy, True).pack(fill="x")
         if msg.get("sound") is True:
             win.bell()
@@ -381,22 +541,54 @@ class Window:
             self.announce(msg)
             return
         before = (self.session.status, self.session.session_id)
+        draft = self.draft() if not self.mini else getattr(self, "saved_draft", None)
+        typed = None
+        if before[0] == "locked" and msg.get("type") == "session_state":
+            typed = self.number.get(), self.minutes.get()
         feedback = self.session.apply(msg, time.monotonic())
         if msg.get("type") == "request_result":
             if feedback:
                 self.feedback.set(feedback)
                 if self.mini:
                     self.toggle()
+                self.update_pending(time.monotonic())
             return
-        self.feedback.set(feedback)
-        if before != (self.session.status, self.session.session_id):
+        changed = before != (self.session.status, self.session.session_id)
+        ended = msg.get("type") == "session_end"
+        if feedback or changed or ended:
+            self.feedback.set(feedback)
             self.mini = False
+        if changed or ended:
+            draft = self.saved_draft = None
             if self.notice and self.notice.winfo_exists():
                 self.notice.destroy()
-        if feedback:
-            self.mini = False
-        self.form = None
-        self.render()
+        if before[1] != self.session.session_id or ended:
+            self.announcement_log.clear()
+        self.render_draft(draft if not self.mini else None)
+        if typed and not changed and self.outbox:
+            self.number.insert(0, typed[0])
+            self.minutes.set(typed[1])
+
+    def reconfigure(self):
+        if self.outbox or not self.client:
+            return
+        self.client.stopped.set()
+        self.retry_setup = True
+        if self.poll_id:
+            self.root.after_cancel(self.poll_id)
+        self.root.quit()
+
+    def leave(self):
+        """Return the existing Tk interpreter to a normal setup window."""
+        root = self.root
+        root.unbind("<Escape>")
+        root.attributes("-fullscreen", False)
+        root.attributes("-topmost", False)
+        root.overrideredirect(False)
+        for child in root.winfo_children():
+            child.destroy()
+        root.geometry("")
+        root.update_idletasks()
 
     def poll(self):
         if self.client:
@@ -407,6 +599,8 @@ class Window:
                     break
                 if event == "online":
                     self.outbox = data
+                    self.denied = False
+                    self.feedback.set("")
                 elif event in ("offline", "denied"):
                     self.denied = event == "denied"
                     self.outbox = None
@@ -424,13 +618,24 @@ class Window:
             self.message({"type": "session_end", "reason": expired})
         elif was_approved != self.session.usb_approved:
             self.feedback.set("USB izni sona erdi.")
-            self.render()
+            self.render_draft(self.draft())
         if self.client:
             self.client.locked = self.session.status != "active"
         self.update_clock(now)
-        self.root.after(150, self.poll)
+        self.poll_id = self.root.after(200, self.poll)
+
+    def update_pending(self, now):
+        for kind, (control, caption) in self.request_buttons.items():
+            wait = self.session.retry_in(kind, now)
+            title = f"Bekle {wait} sn" if wait else caption
+            if control["text"] != title:
+                control.configure(text=title, state="disabled" if wait else "normal")
 
     def update_clock(self, now):
+        wall = time.strftime("%H:%M")
+        if self.clock.get() != wall:
+            self.clock.set(wall)
+        self.update_pending(now)
         clock = self.session.clock(now)
         if self.timer.get() != clock:
             self.timer.set(clock)
@@ -442,7 +647,11 @@ class Window:
                 if self.session.unlimited or left > 300
                 else AMBER
                 if left > 60
-                else "#ff8585"
+                else RED
             )
+            if self.progress:
+                self.progress.show(
+                    left / max(1, self.session.budget), CYAN if color == INK else color
+                )
             if self.countdown["fg"] != color:
                 self.countdown.configure(fg=color)

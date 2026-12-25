@@ -32,7 +32,6 @@ def main():
         print("\n".join(discover(pc)) or "Sunucu bulunamadı.")
         return
     client = None
-    outbox = None
     if not args.demo and not args.check and not args.setup:
         try:
             url = endpoint(
@@ -44,13 +43,6 @@ def main():
         except ValueError as exc:
             parser.error(str(exc))
     root = tk.Tk()
-    if args.setup:
-        setup = Setup(root, pc, os.getenv("AKSU_SERVER", ""))
-        root.wait_window(setup)
-        if setup.result is None:
-            root.destroy()
-            return
-        pc, client, outbox = setup.result
     if args.check:
         root.withdraw()
         Setup(root, pc).demo()
@@ -60,14 +52,30 @@ def main():
         window.message({"type": "session_end"})
         root.destroy()
         return
-    Window(root, pc, client, outbox)
-    if client and outbox is None:
-        threading.Thread(target=client.run, daemon=True).start()
-    try:
-        root.mainloop()
-    finally:
-        if client:
-            client.stopped.set()
+    server = args.server or os.getenv("AKSU_SERVER", "")
+    show_setup = args.setup
+    while True:
+        outbox = None
+        if show_setup:
+            setup = Setup(root, pc, server)
+            root.wait_window(setup)
+            if setup.result is None:
+                root.destroy()
+                return
+            pc, client, outbox = setup.result
+            server = setup.server
+        window = Window(root, pc, client, outbox)
+        if client and outbox is None:
+            threading.Thread(target=client.run, daemon=True).start()
+        try:
+            root.mainloop()
+        finally:
+            if client:
+                client.stopped.set()
+        if not window.retry_setup:
+            break
+        window.leave()
+        show_setup = True
 
 
 if __name__ == "__main__":

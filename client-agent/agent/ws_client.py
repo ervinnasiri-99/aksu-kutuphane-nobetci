@@ -18,6 +18,19 @@ HEARTBEAT = 5
 PATH = "/ws/agent/{pc_id}"
 
 
+def current_request(request, status, session_id):
+    """The socket may already have received a newer snapshot than the UI."""
+    if request.get("type") == "session_request":
+        return status == "locked"
+    return (
+        request.get("type") in ("extend_request", "usb_write_request")
+        and status == "active"
+        and type(session_id) is int
+        and session_id > 0
+        and request.get("session_id") == session_id
+    )
+
+
 def endpoint(server, pc_id, allow_insecure=False):
     url = urlsplit(server)
     if (
@@ -105,6 +118,7 @@ class Client:
             },
         )
         outbox = queue.Queue(maxsize=4)
+        status, session_id = None, None
         synced = False
         deadline = time.monotonic() + 10
         next_beat = time.monotonic() + HEARTBEAT
@@ -128,8 +142,20 @@ class Client:
             except queue.Empty:
                 pass
             else:
-                self.send(ws, request)
-                self.emit("sent", request["type"])
+                if current_request(request, status, session_id):
+                    self.send(ws, request)
+                    self.emit("sent", request["type"])
+                else:
+                    self.emit(
+                        "message",
+                        {
+                            "type": "request_result",
+                            "request_type": request["type"],
+                            "request_id": request.get("request_id"),
+                            "decision": "dismissed",
+                            "reason": "Oturum değişti. Talep gönderilmedi.",
+                        },
+                    )
             try:
                 raw = ws.recv(timeout=0.15)
             except TimeoutError:
@@ -141,9 +167,15 @@ class Client:
             if not isinstance(msg, dict):
                 continue
             kind = msg.get("type")
-            if kind == "session_state" and not synced:
-                synced = True
-                self.emit("online", outbox)
+            if kind == "session_state":
+                status, session_id = msg.get("status"), msg.get("session_id")
+                if not synced:
+                    synced = True
+                    self.emit("online", outbox)
+            elif kind == "session_end" or (
+                kind == "power_cmd" and msg.get("action") == "lock"
+            ):
+                status, session_id = "locked", None
             if kind in (
                 "session_state",
                 "request_result",

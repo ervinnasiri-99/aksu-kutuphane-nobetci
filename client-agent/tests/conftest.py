@@ -1,5 +1,6 @@
 """Tk for Windows needs one interpreter per application, including in tests."""
 
+import gc
 import tkinter as tk
 
 import pytest
@@ -25,3 +26,5 @@ def root(interpreter):
         window.after_cancel(task)
     interpreter.update_idletasks()
     window.destroy()
+    # Finalize Tcl variables on the UI thread before the next socket test starts.
+    gc.collect()

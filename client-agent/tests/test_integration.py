@@ -136,6 +136,8 @@ def test_approval_lifecycle(backend):
                 break
             time.sleep(0.05)
         assert notes and notes[0]["type"] == request["type"]
+        if s.session_id is not None:
+            assert notes[0]["payload"]["session_id"] == s.session_id
         api.post(
             f"notifications/{notes[0]['id']}/resolve",
             json={"decision": decision, "duration_minutes": 15},
