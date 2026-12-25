@@ -12,7 +12,7 @@ from .config import DB_PATH, DEFAULT_PC_COUNT, SCHOOL_NAME
 
 
 def now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 class Database:
@@ -406,15 +406,19 @@ class Database:
         student_id: Optional[int] = None,
         notes: str = "",
     ) -> Dict[str, Any]:
-        now_dt = datetime.now()
+        now_dt = datetime.now().astimezone()
         now = now_dt.isoformat(timespec="seconds")
         duration_sec = 0 if unlimited else max(60, int(duration_minutes) * 60)
         ends_at = None if unlimited else (now_dt + timedelta(seconds=duration_sec)).isoformat(timespec="seconds")
 
         with self.connect() as conn:
-            # Close any stale open session on this PC
+            # Close any stale open session on this PC and expire pending session-scoped requests
             conn.execute(
                 "UPDATE sessions SET status = 'ended', ended_at = ? WHERE pc_id = ? AND status IN ('active', 'paused', 'expired_locked')",
+                (now, pc_id),
+            )
+            conn.execute(
+                "UPDATE notifications SET status = 'dismissed', resolved_by = 'system', resolved_at = ? WHERE pc_id = ? AND status = 'pending' AND type IN ('extend_request', 'usb_write_request')",
                 (now, pc_id),
             )
             cur = conn.execute(
@@ -452,7 +456,7 @@ class Database:
         new_rem = int(sess["remaining_seconds"]) + add_sec
         new_dur = int(sess["duration_seconds"]) + add_sec
         new_status = "active" if sess["status"] == "expired_locked" else sess["status"]
-        ends_at = (datetime.now() + timedelta(seconds=new_rem)).isoformat(timespec="seconds") if not sess["unlimited"] else None
+        ends_at = (datetime.now().astimezone() + timedelta(seconds=new_rem)).isoformat(timespec="seconds") if not sess["unlimited"] else None
         with self.connect() as conn:
             conn.execute(
                 """
@@ -475,7 +479,7 @@ class Database:
             return None
         new_status = "paused" if sess["status"] == "active" else "active"
         ends_at = (
-            (datetime.now() + timedelta(seconds=int(sess["remaining_seconds"]))).isoformat(timespec="seconds")
+            (datetime.now().astimezone() + timedelta(seconds=int(sess["remaining_seconds"]))).isoformat(timespec="seconds")
             if new_status == "active" and not sess["unlimited"]
             else None
         )
@@ -504,6 +508,10 @@ class Database:
         now = now_iso()
         with self.connect() as conn:
             conn.execute("UPDATE pcs SET locked = 1, usb_write_enabled = 0, usb_write_until = NULL, watching_by = NULL WHERE pc_id = ?", (pc_id,))
+            conn.execute(
+                "UPDATE notifications SET status = 'dismissed', resolved_by = 'system', resolved_at = ? WHERE pc_id = ? AND status = 'pending' AND type IN ('extend_request', 'usb_write_request')",
+                (now, pc_id),
+            )
             if not sess:
                 return None
             conn.execute("UPDATE sessions SET status = 'ended', ended_at = ? WHERE id = ?", (now, sess["id"]))

@@ -270,7 +270,7 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
         elif action == "kill_process":
             delivered = await hub.send_to_agent(pc_id, {"type": "kill_process", "pid": req.pid, "name": req.process_name})
         elif action == "usb_write":
-            until = (datetime.now() + timedelta(minutes=req.duration_minutes)).isoformat(timespec="seconds") if req.enabled else None
+            until = (datetime.now().astimezone() + timedelta(minutes=req.duration_minutes)).isoformat(timespec="seconds") if req.enabled else None
             db.set_pc_field(pc_id, usb_write_enabled=int(req.enabled), usb_write_until=until)
             delivered = await hub.send_to_agent(pc_id, {
                 "type": "usb_write_grant",
@@ -378,7 +378,7 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
                 await hub.push_session_state(pc_id)
             elif notif["type"] == "usb_write_request":
                 mins = int(req.duration_minutes or 15)
-                until = (datetime.now() + timedelta(minutes=mins)).isoformat(timespec="seconds")
+                until = (datetime.now().astimezone() + timedelta(minutes=mins)).isoformat(timespec="seconds")
                 db.set_pc_field(pc_id, usb_write_enabled=1, usb_write_until=until)
                 await hub.send_to_agent(pc_id, {"type": "usb_write_grant", "enabled": True, "duration_minutes": mins})
         elif req.decision == "rejected":
