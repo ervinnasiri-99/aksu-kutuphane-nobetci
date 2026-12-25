@@ -496,8 +496,13 @@ class Database:
         target_sess = self.get_active_session_for_pc(target_pc_id)
         if target_sess:
             raise ValueError(f"{target_pc_id} şu anda kullanımda")
+        now = now_iso()
         with self.connect() as conn:
             conn.execute("UPDATE sessions SET pc_id = ? WHERE id = ?", (target_pc_id, sess["id"]))
+            conn.execute(
+                "UPDATE notifications SET status = 'dismissed', resolved_by = 'system', resolved_at = ? WHERE pc_id = ? AND status = 'pending' AND type IN ('extend_request', 'usb_write_request')",
+                (now, source_pc_id),
+            )
             conn.execute("UPDATE pcs SET locked = 1, usb_write_enabled = 0, usb_write_until = NULL WHERE pc_id = ?", (source_pc_id,))
             conn.execute("UPDATE pcs SET locked = ? WHERE pc_id = ?", (0 if sess["status"] == "active" else 1, target_pc_id))
             row = conn.execute("SELECT * FROM sessions WHERE id = ?", (sess["id"],)).fetchone()
