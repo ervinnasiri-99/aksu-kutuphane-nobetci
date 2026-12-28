@@ -472,6 +472,34 @@ class Database:
                 )
         return self.get_settings()
 
+    # ---------- Daily Duty Training ----------
+    def get_training_status_today(self, operator_username: str) -> Dict[str, Any]:
+        today = now_iso()[:10]
+        with self.connect() as conn:
+            row = conn.execute(
+                """SELECT created_at FROM audit_logs
+                   WHERE event_type = 'duty_training_completed'
+                     AND operator_username = ?
+                     AND created_at LIKE ?
+                   ORDER BY id DESC LIMIT 1""",
+                (operator_username, f"{today}%"),
+            ).fetchone()
+            return {
+                "date": today,
+                "completed_today": bool(row),
+                "completed_at": row["created_at"] if row else None,
+            }
+
+    def record_training_completed(self, operator_username: str, full_name: str = "") -> Dict[str, Any]:
+        who = full_name.strip() or operator_username
+        self.add_log(
+            "duty_training_completed",
+            f"{who} ({operator_username}) günlük zorunlu nöbetçi eğitimini tamamladı",
+            operator_username=operator_username,
+            severity="info",
+        )
+        return self.get_training_status_today(operator_username)
+
     # ---------- Operators ----------
     def get_operator_by_username(self, username: str) -> Optional[Dict[str, Any]]:
         with self.connect() as conn:

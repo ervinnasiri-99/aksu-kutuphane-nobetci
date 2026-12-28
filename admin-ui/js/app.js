@@ -657,10 +657,26 @@ async function boot() {
     $("#app-shell").classList.remove("hidden");
     await refreshFloor();
     connectWS();
+    // Daily mandatory training check for duty operators
+    try {
+      const tr = await api("/api/training/status");
+      if (tr.required && window.AksuGuide) {
+        window.AksuGuide.openDailyTraining(true);
+      }
+    } catch {}
   } catch {
     logout();
   }
 }
+
+window.__aksuCompleteTraining = async () => {
+  await api("/api/training/complete", { method: "POST" });
+  toast("Günlük nöbetçi eğitimi tamamlandı. İyi nöbetler!");
+};
+
+$("#btn-open-training")?.addEventListener("click", () => {
+  window.AksuGuide?.openDailyTraining(false);
+});
 
 // Dropdown toggles
 $("#btn-bulk-menu").addEventListener("click", (e) => { e.stopPropagation(); $("#bulk-menu").classList.toggle("hidden"); });

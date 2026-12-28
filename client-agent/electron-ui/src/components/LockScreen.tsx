@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { Bell, Clock, KeyRound, ShieldCheck } from "lucide-react";
+import { Bell, Clock, HelpCircle, KeyRound, ShieldCheck } from "lucide-react";
 import {
   GlassActionButton,
   GlassButton,
@@ -12,6 +12,7 @@ import {
   GlassPopoverContent,
   GlassPopoverTrigger,
 } from "@/components/liquid-glass/glass-popover";
+import { GuideVideoModal, type StudentGuideId } from "@/components/GuideVideoModal";
 import { LiquidGlassClock } from "@/components/LiquidGlassClock";
 import type { AgentState, BellSchedule, BellSlot, SchoolNewsItem, WallpaperKey } from "@/types";
 
@@ -92,6 +93,7 @@ const SessionDock = memo(function SessionDock({
   feedback,
   onRequestSession,
   onSetupPassword,
+  onOpenGuide,
 }: {
   wallpaper: WallpaperKey;
   online: boolean;
@@ -99,6 +101,7 @@ const SessionDock = memo(function SessionDock({
   feedback: string;
   onRequestSession: (studentNo: string, password: string, minutes: number) => Promise<void>;
   onSetupPassword: (studentNo: string, setupCode: string, newPassword: string) => Promise<void>;
+  onOpenGuide: (id: StudentGuideId) => void;
 }) {
   const theme = THEME_CONFIG[wallpaper];
   const noRef = useRef<HTMLInputElement>(null);
@@ -198,7 +201,16 @@ const SessionDock = memo(function SessionDock({
           <span>Şifre Oluştur</span>
         </GlassPopoverTrigger>
         <GlassPopoverContent over="edge" side="top" className="w-72 space-y-2.5 text-xs text-white">
-          <div className="font-bold text-sm">Kendi Şifreni Belirle</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="font-bold text-sm">Kendi Şifreni Belirle</div>
+            <button
+              type="button"
+              onClick={() => onOpenGuide("setup_password")}
+              className="text-[11px] font-semibold text-cyan-300 hover:underline"
+            >
+              ? Nasıl Yapılır
+            </button>
+          </div>
           <p className="text-[11.5px] text-white/80 leading-relaxed">
             İlk kez giriyorsan veya şifreni unuttuysan nöbetçiden{" "}
             <strong>6 haneli tek kullanımlık kurulum kodu</strong> al. Şifreni yalnızca
@@ -243,6 +255,17 @@ const SessionDock = memo(function SessionDock({
           </div>
         </GlassPopoverContent>
       </GlassPopover>
+
+      <GlassButton
+        size="sm"
+        className="text-white"
+        icon={<HelpCircle className="size-3.5" />}
+        iconPosition="start"
+        onClick={() => onOpenGuide("lock_login")}
+        title="Kilit ekranından nasıl oturum istenir? (Müziksiz, altyazılı rehber)"
+      >
+        Nasıl Girilir?
+      </GlassButton>
 
       {feedback && (
         <span
@@ -451,6 +474,7 @@ export function LockScreen({
   onOpenAdminPin,
 }: LockScreenProps) {
   const theme = THEME_CONFIG[wallpaper];
+  const [activeGuide, setActiveGuide] = useState<StudentGuideId | null>(null);
   const statusText = state.denied
     ? "Erişim Reddedildi"
     : state.mode === "demo"
@@ -584,6 +608,7 @@ export function LockScreen({
               feedback={state.feedback}
               onRequestSession={onRequestSession}
               onSetupPassword={onSetupPassword}
+              onOpenGuide={(id) => setActiveGuide(id)}
             />
           )}
 
@@ -595,6 +620,8 @@ export function LockScreen({
           />
         </div>
       </div>
+
+      <GuideVideoModal guideId={activeGuide} onClose={() => setActiveGuide(null)} />
     </div>
   );
 }

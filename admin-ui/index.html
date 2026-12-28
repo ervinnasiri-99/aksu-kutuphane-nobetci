@@ -82,6 +82,9 @@
             <span class="live-status-row"><i class="dot-live"></i><span id="ws-status-text" class="text-green">Çevrimiçi</span></span>
             <strong id="top-clock" class="metric-val">00:00</strong>
           </div>
+          <button id="btn-open-training" class="btn-training-pill" title="Günlük Nöbetçi Eğitim Videosunu İzle (Müziksiz, Altyazılı)">
+            <span>🎓 Eğitim</span>
+          </button>
           <button id="btn-notifications" class="icon-pill" title="İstekler ve Güvenlik Alarmları">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
             <span id="notif-badge" class="badge-dot hidden">0</span>
@@ -116,11 +119,12 @@
                       <svg class="ico-sm muted-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                       <input id="floor-search" type="text" placeholder="PC veya öğrenci ara..." />
                     </div>
-                    <div class="dropdown-wrap">
+                    <div class="dropdown-wrap row-gap">
                       <button id="btn-bulk-menu" class="select-btn">
                         <span>Toplu İşlem</span>
                         <svg class="ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
                       </button>
+                      <button type="button" class="help-vid-btn" data-guide="bulk_actions" title="Toplu İşlemler & Gün Sonu Temizliği bilgi videosu">?</button>
                       <div id="bulk-menu" class="dropdown-menu hidden">
                         <button id="btn-bulk-wol" class="drop-item">
                           <svg class="ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
@@ -157,6 +161,7 @@
                       <svg class="ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                       Oturum Aç
                     </button>
+                    <button type="button" class="help-vid-btn" data-guide="guest_session" title="Misafir Oturum & Güvenlik Kuralı bilgi videosu">?</button>
                   </div>
                 </div>
               </div>
@@ -222,7 +227,7 @@
                   <button id="btn-toggle-usb" class="pill-toggle">Salt Okunur</button>
                 </div>
                 <div class="kv-row">
-                  <span>Wi-Fi / Ağ</span>
+                  <span class="row-gap">Wi-Fi / Ağ <button type="button" class="help-vid-btn" data-guide="wifi_tamper" title="USB, Wi-Fi ve Anti-Tamper bilgi videosu">?</button></span>
                   <button id="btn-view-wifis" class="pill-toggle">Ağları Gör</button>
                 </div>
                 <div class="kv-sep"></div>
@@ -258,10 +263,13 @@
 
               <button id="btn-drawer-start" class="btn btn-cyan btn-full hidden">+ Oturum Başlat</button>
 
-              <button id="btn-drawer-move" class="btn-roaming">
-                <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
-                PC Taşı (Roaming)
-              </button>
+              <div class="row-gap">
+                <button id="btn-drawer-move" class="btn-roaming">
+                  <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
+                  PC Taşı (Roaming)
+                </button>
+                <button type="button" class="help-vid-btn" data-guide="pc_move" title="PC Taşıma & Süre Yönetimi bilgi videosu">?</button>
+              </div>
 
               <div class="drawer-mini-bar">
                 <button class="mini-cmd cmd-btn" data-cmd="screen_watch_start" title="Canlı Ekran İzle (Büyük Öğrenci Uyarılı)">
@@ -336,7 +344,10 @@
             <div class="two-col-cards">
               <div class="lumos-card">
                 <div class="row-between mb-12">
-                  <h3 class="font-tektur">Kayıtlı Öğrenciler</h3>
+                  <div class="row-gap">
+                    <h3 class="font-tektur">Kayıtlı Öğrenciler</h3>
+                    <button type="button" class="help-vid-btn" data-guide="setup_code" title="6 Haneli Şifre Kurulum Kodu verme bilgi videosu">?</button>
+                  </div>
                   <div class="search-box sm">
                     <input id="student-search" type="text" placeholder="No, ad veya sınıf..." />
                   </div>
@@ -500,7 +511,10 @@
   <div id="modal-notifs" class="modal-backdrop hidden">
     <div class="modal-card medium">
       <div class="modal-head">
-        <h2 class="font-tektur">İstekler ve Güvenlik Alarmları</h2>
+        <div class="row-gap">
+          <h2 class="font-tektur">İstekler ve Güvenlik Alarmları</h2>
+          <button type="button" class="help-vid-btn" data-guide="notif_approve" title="İstek onaylama bilgi videosu">?</button>
+        </div>
         <button class="icon-ghost modal-close">✕</button>
       </div>
       <div id="notifs-list" class="notifs-list"></div>
@@ -515,7 +529,10 @@
     <div class="modal-card large">
       <div class="modal-head">
         <div>
-          <h2 id="screen-modal-title" class="font-tektur">PC-01 — Canlı Ekran İzleme</h2>
+          <div class="row-gap">
+            <h2 id="screen-modal-title" class="font-tektur">PC-01 — Canlı Ekran İzleme</h2>
+            <button type="button" class="help-vid-btn" data-guide="screen_watch" title="Canlı Ekran İzleme & Uzaktan Kontrol bilgi videosu">?</button>
+          </div>
           <span class="text-amber">Öğrenci ekranında şeffaf "EKRANINIZ NÖBETÇİ TARAFINDAN İZLENİYOR" uyarısı gösteriliyor.</span>
         </div>
         <div class="row-gap">
@@ -551,6 +568,7 @@
   </div>
 
   <div id="toast-root" class="toast-root"></div>
+  <script src="/static/js/guide_player.js"></script>
   <script src="/static/js/app.js"></script>
 </body>
 </html>

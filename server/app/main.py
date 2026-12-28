@@ -218,6 +218,19 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
     async def me(operator: Dict[str, Any] = Depends(get_current_operator)):
         return {"operator": operator, "school_name": SCHOOL_NAME}
 
+    @app.get("/api/training/status")
+    async def training_status(operator: Dict[str, Any] = Depends(get_current_operator)):
+        st = db.get_training_status_today(operator["username"])
+        return {
+            "required": operator.get("role") == "duty" and not st["completed_today"],
+            **st,
+        }
+
+    @app.post("/api/training/complete")
+    async def training_complete(operator: Dict[str, Any] = Depends(get_current_operator)):
+        st = db.record_training_completed(operator["username"], operator.get("full_name", ""))
+        return {"ok": True, "required": False, **st}
+
     # ---------- PCs & Sessions ----------
     @app.get("/api/pcs")
     async def list_pcs(_op: Dict[str, Any] = Depends(get_current_operator)):

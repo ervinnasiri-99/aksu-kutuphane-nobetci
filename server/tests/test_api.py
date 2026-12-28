@@ -324,3 +324,28 @@ def test_duty_guest_isolation_and_setup_code_flow(client: TestClient):
         )
         assert blocked_after.status_code == 403
 
+
+def test_daily_mandatory_duty_training_flow(client: TestClient):
+    admin_hdr = _login(client, "ogretmen", "aksu2026")
+    duty_hdr = _login(client, "nobetci", "nobetci2026")
+
+    # Admin is never blocked by daily mandatory training
+    st_admin = client.get("/api/training/status", headers=admin_hdr).json()
+    assert st_admin["required"] is False
+
+    # Duty operator MUST complete daily training on first login of the day
+    st_duty_before = client.get("/api/training/status", headers=duty_hdr).json()
+    assert st_duty_before["required"] is True
+    assert st_duty_before["completed_today"] is False
+
+    # Completing training marks today complete and writes an audit log
+    done = client.post("/api/training/complete", headers=duty_hdr)
+    assert done.status_code == 200
+    assert done.json()["required"] is False
+    assert done.json()["completed_today"] is True
+
+    st_duty_after = client.get("/api/training/status", headers=duty_hdr).json()
+    assert st_duty_after["required"] is False
+    assert st_duty_after["completed_today"] is True
+
+

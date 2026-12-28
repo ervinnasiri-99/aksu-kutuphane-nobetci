@@ -15,6 +15,7 @@ import {
   GlassPopoverContent,
   GlassPopoverTrigger,
 } from "@/components/liquid-glass/glass-popover";
+import { GuideVideoModal, type StudentGuideId } from "@/components/GuideVideoModal";
 import type { AgentState } from "@/types";
 
 function fmtTimer(sec: number, unlimited: boolean): string {
@@ -44,6 +45,7 @@ export function MiniWidget({
   const isElectron = Boolean(window.aksuClient);
   const [mini, setMini] = useState(false);
   const [form, setForm] = useState<null | "extend" | "usb" | "help">(null);
+  const [guideId, setGuideId] = useState<StudentGuideId | null>(null);
   const [mins, setMins] = useState<"10" | "40" | "80">("40");
   const [helpCat, setHelpCat] = useState("Klavye/Fare");
   const driveRef = useRef<HTMLInputElement>(null);
@@ -62,9 +64,10 @@ export function MiniWidget({
 
   useEffect(() => {
     const extraInfo = state.last_session_info ? 18 : 0;
-    const height = mini ? 62 : (form ? 345 : state.mode === "demo" ? 204 : 164) + extraInfo;
+    const guideHeight = guideId ? 290 : 0;
+    const height = mini ? 62 : (form ? 345 : state.mode === "demo" ? 204 : 164) + extraInfo + guideHeight;
     window.aksuClient?.resizeWidget(360, height);
-  }, [mini, form, state.mode, state.last_session_info]);
+  }, [mini, form, guideId, state.mode, state.last_session_info]);
 
   const onDragStart = (e: React.PointerEvent) => {
     if (isElectron) return;
@@ -137,10 +140,23 @@ export function MiniWidget({
           <div className="electron-no-drag">
             <GlassButtonGroup aria-label="Pencere kontrolleri" size="sm">
               <GlassButtonGroupItem
+                aria-label="Nasıl kullanılır rehberi"
+                title="Süre, USB, Yardım & Profil Kasası rehber videosu"
+                onClick={() => {
+                  setMini(false);
+                  setForm(null);
+                  setGuideId((g) => (g === "widget_help" ? null : "widget_help"));
+                }}
+              >
+                <HelpCircle className="size-3.5" />
+              </GlassButtonGroupItem>
+              <GlassButtonGroupSeparator />
+              <GlassButtonGroupItem
                 aria-label={mini ? "Genişlet" : "Küçült"}
                 onClick={() => {
                   setMini((v) => !v);
                   setForm(null);
+                  setGuideId(null);
                 }}
               >
                 {mini ? <Plus className="size-3.5" /> : <Minus className="size-3.5" />}
@@ -322,6 +338,14 @@ export function MiniWidget({
                   </GlassActionButton>
                 </div>
               </div>
+            )}
+
+            {guideId && (
+              <GuideVideoModal
+                guideId={guideId}
+                compact
+                onClose={() => setGuideId(null)}
+              />
             )}
 
             {state.feedback && (
