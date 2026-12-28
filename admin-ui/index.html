@@ -82,7 +82,13 @@
             <span class="live-status-row"><i class="dot-live"></i><span id="ws-status-text" class="text-green">Çevrimiçi</span></span>
             <strong id="top-clock" class="metric-val">00:00</strong>
           </div>
-          <button id="btn-open-training" class="btn-training-pill" title="Günlük Nöbetçi Eğitim Videosunu İzle (Müziksiz, Altyazılı)">
+          <button id="btn-open-waitlist" class="btn-training-pill" title="Salon doluyken bekleyen öğrenci sırası (Waitlist)">
+            <span>⏳ Sıra</span>
+          </button>
+          <button id="btn-open-handover" class="btn-training-pill" title="Günlük Nöbetçi Devir-Teslim ve Kapanış Kontrol Listesi">
+            <span>📋 Devir-Teslim</span>
+          </button>
+          <button id="btn-open-training" class="btn-training-pill" title="Günlük Nöbetçi Eğitim Videosunu İzle (Müzikli, Altyazılı)">
             <span>🎓 Eğitim</span>
           </button>
           <button id="btn-notifications" class="icon-pill" title="İstekler ve Güvenlik Alarmları">
@@ -229,6 +235,10 @@
                 <div class="kv-row">
                   <span class="row-gap">Wi-Fi / Ağ <button type="button" class="help-vid-btn" data-guide="wifi_tamper" title="USB, Wi-Fi ve Anti-Tamper bilgi videosu">?</button></span>
                   <button id="btn-view-wifis" class="pill-toggle">Ağları Gör</button>
+                </div>
+                <div class="kv-row">
+                  <span>Arıza / Bakım</span>
+                  <button id="btn-toggle-maintenance" class="pill-toggle" title="Arızalı PC'yi bakıma al (oturum açılmasını engeller)">Kullanıma Hazır</button>
                 </div>
                 <div class="kv-sep"></div>
                 <div class="kv-row align-top">

@@ -275,6 +275,7 @@
     elapsedInStep: 0,
     playing: false,
     speed: 1,
+    musicEnabled: true,
     ttsEnabled: false,
     useVideo: false,
     videoReady: false,
@@ -318,8 +319,11 @@
             <h2 id="gp-title" class="font-tektur" style="margin-top:4px;">Eğitim</h2>
           </div>
           <div class="row-gap">
-            <button id="gp-tts-btn" type="button" class="btn btn-dark btn-sm" title="Müziksiz Türkçe sesli anlatımı aç/kapat (varsayılan sessiz)">
-              🔇 Sessiz (Altyazılı)
+            <button id="gp-music-btn" type="button" class="btn btn-cyan btn-sm hidden" title="Arka plan müziğini aç/kapat (%40 ses; sesli anlatımda otomatik %15'e kısılır)">
+              🎵 Müzik Açık
+            </button>
+            <button id="gp-tts-btn" type="button" class="btn btn-dark btn-sm" title="Türkçe sesli anlatımı aç/kapat">
+              🔇 Sesli Anlatım Kapalı
             </button>
             <button id="gp-close-btn" type="button" class="icon-ghost" title="Kapat">✕</button>
           </div>
@@ -332,7 +336,7 @@
           <p class="guide-cover-desc">
             Her gün nöbetçi değiştiği için göreve başlamadan önce <strong>~60 saniyelik</strong>
             kütüphane yönetim eğitimini tamamlaman gerekiyor.
-            <br/><span class="muted">Varsayılan sessiz ve büyük Türkçe altyazılıdır (müzik yok). İstersen üstten Sesli Anlatımı açabilirsin.</span>
+            <br/><span class="muted">Büyük Türkçe altyazılı ve %40 arka plan müziklidir. Üstten müziği kapatabilir veya Sesli Anlatımı açabilirsin.</span>
           </p>
           <div class="guide-cover-pills">
             <span>✓ İstek &amp; Oturum Onayı</span>
@@ -397,11 +401,26 @@
     $("#gp-done-btn").addEventListener("click", () => {
       if (!state.mandatory || state.completed) closeModal();
     });
+    function syncVideoAudio() {
+      const vid = $("#gp-video");
+      if (!vid) return;
+      vid.muted = !state.musicEnabled;
+      vid.volume = state.ttsEnabled ? 0.15 : 0.40;
+    }
+
+    $("#gp-music-btn").addEventListener("click", () => {
+      state.musicEnabled = !state.musicEnabled;
+      $("#gp-music-btn").textContent = state.musicEnabled ? "🎵 Müzik Açık" : "🔇 Müzik Kapalı";
+      $("#gp-music-btn").classList.toggle("btn-cyan", state.musicEnabled);
+      $("#gp-music-btn").classList.toggle("btn-dark", !state.musicEnabled);
+      syncVideoAudio();
+    });
     $("#gp-tts-btn").addEventListener("click", () => {
       state.ttsEnabled = !state.ttsEnabled;
-      $("#gp-tts-btn").textContent = state.ttsEnabled ? "🔊 Sesli Anlatım (TR)" : "🔇 Sessiz (Altyazılı)";
+      $("#gp-tts-btn").textContent = state.ttsEnabled ? "🔊 Sesli Anlatım (TR)" : "🔇 Sesli Anlatım Kapalı";
       $("#gp-tts-btn").classList.toggle("btn-cyan", state.ttsEnabled);
       $("#gp-tts-btn").classList.toggle("btn-dark", !state.ttsEnabled);
+      syncVideoAudio();
       if (state.ttsEnabled && state.started) {
         const cur = state.steps[state.stepIdx];
         if (cur) speak(cur.subtitle);
@@ -596,7 +615,8 @@
 
     const vid = $("#gp-video");
     const motionLayer = $("#gp-motion-layer");
-    vid.muted = true; // Never play embedded audio/music
+    vid.muted = !state.musicEnabled;
+    vid.volume = state.ttsEnabled ? 0.15 : 0.40;
     vid.playbackRate = state.speed;
 
     let settled = false;
@@ -661,6 +681,7 @@
 
     $("#gp-badge").textContent = "Günlük Nöbetçi Eğitimi";
     $("#gp-title").textContent = "Kütüphane Nöbetçi Hızlı Eğitim Videosu";
+    $("#gp-music-btn").classList.remove("hidden");
     $("#gp-mandatory-tag").classList.toggle("hidden", !mandatory);
     $("#gp-close-btn").classList.toggle("hidden", mandatory);
     $("#gp-done-btn").classList.toggle("hidden", mandatory);
@@ -700,6 +721,7 @@
 
     $("#gp-badge").textContent = guide.badge || "Bilgi Videosu";
     $("#gp-title").textContent = guide.title;
+    $("#gp-music-btn").classList.add("hidden");
     $("#gp-mandatory-tag").classList.add("hidden");
     $("#gp-close-btn").classList.remove("hidden");
     $("#gp-done-btn").classList.remove("hidden");

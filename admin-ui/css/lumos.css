@@ -653,3 +653,21 @@ html, body {
 .guide-chap-btn:hover { border-color: var(--cyan); color: #fff; }
 .guide-chap-btn.active { background: rgba(8, 182, 212, 0.22); border-color: var(--cyan-bright); color: #fff; font-weight: 600; }
 .guide-chap-btn.done::before { content: "✓ "; color: var(--green); }
+
+/* PC Maintenance State & Banned Student Pill */
+.pc-card.maintenance {
+  border-color: rgba(168, 85, 247, 0.55);
+  background: linear-gradient(180deg, rgba(88, 28, 135, 0.28) 0%, #14151a 100%);
+}
+.pc-badge.maintenance { background: rgba(168, 85, 247, 0.22); color: #d8b4fe; }
+.status-line.maintenance { color: #d8b4fe; }
+.dot.purple { background: #c084fc; box-shadow: 0 0 8px #c084fc; }
+.pill-ban {
+  display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px;
+  background: rgba(229, 72, 93, 0.2); color: #fda4af; border: 1px solid rgba(229, 72, 93, 0.45);
+}
+.check-row {
+  display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text);
+  padding: 8px 10px; background: #16181e; border: 1px solid var(--border-hair); border-radius: 8px;
+}
+.check-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--cyan); }

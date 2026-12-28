@@ -99,6 +99,30 @@ class StudentPasswordRequest(BaseModel):
     password: str
 
 
+class BanStudentRequest(BaseModel):
+    days: int = 3
+    reason: str = "Kütüphane kural ihlali"
+
+
+class MaintenanceRequest(BaseModel):
+    maintenance: bool = True
+    note: str = ""
+
+
+class HandoverRequest(BaseModel):
+    peripherals_ok: bool = True
+    maintenance_marked: bool = True
+    cleanup_done: bool = True
+    notes: str = ""
+
+
+class WaitlistCreateRequest(BaseModel):
+    student_no: str = ""
+    student_name: str
+    class_name: str = ""
+    requested_minutes: int = 40
+
+
 class VaultPruneItem(BaseModel):
     folder: str
     rel_path: str
@@ -241,6 +265,11 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
         pc = db.get_pc(pc_id)
         if not pc:
             raise HTTPException(status_code=404, detail="Bilgisayar bulunamadı")
+        if pc.get("maintenance"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{pc_id} şu anda arıza/bakım modunda ({pc.get('maintenance_note') or 'Bakımda'}). Oturum açmadan önce bakımdan çıkarın.",
+            )
 
         student_name = req.student_name.strip()
         student_no = req.student_no.strip()
@@ -259,6 +288,12 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
 
         is_admin = op.get("role") == "admin"
         existing_student = db.get_student_by_no(student_no) if student_no else None
+        if existing_student and db._is_ban_active(existing_student.get("banned_until")):
+            until_str = str(existing_student.get("banned_until") or "")[:16].replace("T", " ")
+            raise HTTPException(
+                status_code=403,
+                detail=f"Bu öğrenci {until_str} tarihine kadar kütüphaneden yasaklıdır ({existing_student.get('ban_reason') or 'Kural ihlali'}). Yasağı yalnızca öğretmen kaldırabilir.",
+            )
         if not is_admin and existing_student and existing_student.get("password_hash"):
             raise HTTPException(
                 status_code=403,
@@ -367,6 +402,11 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
         pc = db.get_pc(pc_id)
         if not pc:
             raise HTTPException(status_code=404, detail="Bilgisayar bulunamadı")
+        if pc.get("maintenance"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{pc_id} şu anda arıza/bakım modunda ({pc.get('maintenance_note') or 'Bakımda'}). Oturum açmadan önce bakımdan çıkarın.",
+            )
         action = req.action
         delivered = False
 
@@ -587,6 +627,107 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
             severity="warning",
         )
         return {"code": code, "setup_code": code, "expires_minutes": 15, "student": student}
+
+    @app.post("/api/students/{student_no}/ban")
+    async def ban_student_endpoint(
+        student_no: str,
+        req: BanStudentRequest,
+        op: Dict[str, Any] = Depends(require_admin),
+    ):
+        student = db.ban_student(student_no, days=req.days, reason=req.reason)
+        if not student:
+            raise HTTPException(status_code=404, detail="Öğrenci bulunamadı")
+        db.add_log(
+            "student_banned",
+            f"{student['full_name']} ({student['student_no']}) {req.days} gün kütüphaneden yasaklandı — {req.reason}",
+            operator_username=op["username"],
+            student_name=student["full_name"],
+            severity="warning",
+        )
+        return {"student": student}
+
+    @app.delete("/api/students/{student_no}/ban")
+    async def unban_student_endpoint(
+        student_no: str,
+        op: Dict[str, Any] = Depends(require_admin),
+    ):
+        student = db.unban_student(student_no)
+        if not student:
+            raise HTTPException(status_code=404, detail="Öğrenci bulunamadı")
+        db.add_log(
+            "student_unbanned",
+            f"{student['full_name']} ({student['student_no']}) kütüphane yasağı kaldırıldı ve ihlal puanı sıfırlandı",
+            operator_username=op["username"],
+            student_name=student["full_name"],
+        )
+        return {"student": student}
+
+    @app.post("/api/pcs/{pc_id}/maintenance")
+    async def toggle_pc_maintenance(
+        pc_id: str,
+        req: MaintenanceRequest,
+        op: Dict[str, Any] = Depends(get_current_operator),
+    ):
+        pc = db.set_pc_maintenance(pc_id, req.maintenance, req.note)
+        if not pc:
+            raise HTTPException(status_code=404, detail="Bilgisayar bulunamadı")
+        msg_txt = (
+            f"{pc_id} bakım/arıza moduna alındı ({req.note or 'Sebep belirtilmedi'})"
+            if req.maintenance
+            else f"{pc_id} bakım modundan çıkarıldı (kullanıma hazır)"
+        )
+        db.add_log("pc_maintenance", msg_txt, pc_id=pc_id, operator_username=op["username"], severity="warning" if req.maintenance else "info")
+        await hub.broadcast_pc_update(pc_id)
+        return {"pc": hub.enrich_pc(pc)}
+
+    @app.get("/api/handover")
+    async def list_handovers(limit: int = Query(30, le=100), _op: Dict[str, Any] = Depends(get_current_operator)):
+        return {"checklists": db.list_handover_checklists(limit)}
+
+    @app.post("/api/handover")
+    async def submit_handover(req: HandoverRequest, op: Dict[str, Any] = Depends(get_current_operator)):
+        entry = db.create_handover_checklist(
+            operator_username=op["username"],
+            operator_name=op.get("full_name", op["username"]),
+            peripherals_ok=req.peripherals_ok,
+            maintenance_marked=req.maintenance_marked,
+            cleanup_done=req.cleanup_done,
+            notes=req.notes,
+        )
+        summary = f"Devir-teslim kaydedildi (Çevre birimleri: {'Tam' if req.peripherals_ok else 'EKSİK'}, Bakım: {'İşaretli' if req.maintenance_marked else 'Hayır'}, Temizlik: {'Yapıldı' if req.cleanup_done else 'Hayır'})"
+        if req.notes.strip():
+            summary += f" • Not: {req.notes.strip()}"
+        db.add_log(
+            "duty_handover",
+            summary,
+            operator_username=op["username"],
+            severity="warning" if not req.peripherals_ok else "info",
+        )
+        return {"checklist": entry}
+
+    @app.get("/api/waitlist")
+    async def get_waitlist(_op: Dict[str, Any] = Depends(get_current_operator)):
+        return {"waitlist": db.list_waitlist()}
+
+    @app.post("/api/waitlist")
+    async def add_waitlist_entry(req: WaitlistCreateRequest, op: Dict[str, Any] = Depends(get_current_operator)):
+        if not req.student_name.strip():
+            raise HTTPException(status_code=400, detail="Öğrenci adı gereklidir")
+        entry = db.add_waitlist(
+            student_name=req.student_name,
+            student_no=req.student_no,
+            class_name=req.class_name,
+            requested_minutes=req.requested_minutes,
+            added_by=op["username"],
+        )
+        return {"entry": entry, "waitlist": db.list_waitlist()}
+
+    @app.delete("/api/waitlist/{entry_id}")
+    async def remove_waitlist_entry(entry_id: int, _op: Dict[str, Any] = Depends(get_current_operator)):
+        ok = db.remove_waitlist(entry_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Sıra kaydı bulunamadı")
+        return {"ok": True, "waitlist": db.list_waitlist()}
 
     # ---------- Student Profile Vault (Agent-only, session-bound) ----------
     def _authorize_vault_agent(authorization: str, pc_id: str, session_id: int, allow_recently_ended: bool = False) -> Dict[str, Any]:
@@ -1046,21 +1187,47 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
                     db.add_log("help_request", detail, pc_id=pc_id, student_name=s_name, severity="warning")
                     await hub.broadcast_admins({"type": "notification_new", "notification": notif})
 
+                elif mtype == "hardware_unplug":
+                    active_sess = db.get_active_session_for_pc(pc_id)
+                    s_name = (active_sess["student_name"] if active_sess else "") or str(msg.get("student_name") or "")
+                    detail = str(msg.get("detail") or "USB klavye/fare/kulaklık bağlantısı kesildi (5 sn boyunca geri takılmadı).")
+                    title = f"{pc_id} — Donanım Sökülme Uyarısı"
+                    full_detail = f"{s_name + ' — ' if s_name else ''}{detail}"
+                    notif = db.create_notification(
+                        pc_id, "hardware_unplug", title, detail=full_detail, severity="warning", payload=msg
+                    )
+                    db.add_log("hardware_unplug", full_detail, pc_id=pc_id, student_name=s_name, severity="warning")
+                    await hub.broadcast_admins({"type": "notification_new", "notification": notif})
+
                 elif mtype == "tamper_alert":
                     db.set_pc_field(pc_id, tamper_active=1)
-                    s_name = msg.get("student_name", "")
+                    active_sess = db.get_active_session_for_pc(pc_id)
+                    s_name = msg.get("student_name") or (active_sess["student_name"] if active_sess else "")
+                    s_no = (active_sess.get("student_no") if active_sess else "") or ""
                     detail = msg.get("detail", "İstemciye yetkisiz müdahale tespit edildi!")
                     safe_meta = dict(msg)
                     ev_b64 = str(safe_meta.get("evidence_b64") or "")
                     if len(ev_b64) > 220_000:
                         safe_meta.pop("evidence_b64", None)
+                    strikes, auto_banned = (0, False)
+                    if s_no:
+                        strikes, auto_banned = db.record_tamper_strike(s_no, detail)
+                        if auto_banned:
+                            detail = f"{detail} • OTOMATİK 3 GÜN YASAKLANDI (3/3 ihlal)"
+                            db.add_log(
+                                "student_auto_banned",
+                                f"{s_name} ({s_no}) 3 Anti-Tamper ihlali nedeniyle 3 gün otomatik yasaklandı",
+                                pc_id=pc_id,
+                                student_name=s_name,
+                                severity="critical",
+                            )
                     notif = db.create_notification(
                         pc_id,
                         "tamper_alert",
-                        f"ALARM: {pc_id} Müdahale Tespit Edildi!",
+                        f"ALARM: {pc_id} Müdahale Tespit Edildi!" + (" (3 GÜN BAN)" if auto_banned else ""),
                         detail=f"{s_name + ' — ' if s_name else ''}{detail}",
                         severity="critical",
-                        payload=safe_meta,
+                        payload={**safe_meta, "tamper_strikes": strikes, "auto_banned": auto_banned},
                     )
                     db.add_log("tamper_alert", detail, pc_id=pc_id, student_name=s_name, severity="critical", meta=safe_meta)
                     await hub.broadcast_pc_update(pc_id)

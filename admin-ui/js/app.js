@@ -81,6 +81,7 @@ async function api(path, opts = {}) {
 }
 
 function getPcStatus(pc) {
+  if (pc.maintenance) return "maintenance";
   if (pc.session) {
     if (pc.session.status === "paused" || pc.session.status === "expired_locked") return "paused";
     if (pc.session.status === "active") return "active";
@@ -122,10 +123,12 @@ function renderFloor() {
     if (filt !== "all" && st !== filt) continue;
 
     const isSel = state.selectedPcId === pc.pc_id;
-    const badgeSvg = st === "active" ? SVG.play : st === "available" ? SVG.plus : st === "paused" ? SVG.pause : SVG.wifiOff;
+    const badgeSvg = st === "active" ? SVG.play : st === "available" ? SVG.plus : st === "paused" ? SVG.pause : st === "maintenance" ? "🔧" : SVG.wifiOff;
 
     let bodyHtml = "";
-    if (st === "available") {
+    if (st === "maintenance") {
+      bodyHtml = `<div><div class="pc-timer" style="color:#d8b4fe;font-size:17px;">BAKIMDA</div><div class="pc-sub">${esc(pc.maintenance_note || "Arıza / Bakım")}</div></div>`;
+    } else if (st === "available") {
       bodyHtml = `<div class="pc-center-avail">${SVG.monitor}<span>Boş</span></div>`;
     } else if (st === "offline") {
       bodyHtml = `<div><div class="pc-timer offline">Bağlantı Koptu</div><div class="pc-sub">Sinyal alınamıyor</div></div>`;
@@ -186,9 +189,9 @@ function renderDrawer() {
   $("#drawer-pc-id").textContent = pc.pc_id;
   const stLine = $("#drawer-status-line");
   stLine.className = `status-line ${st}`;
-  const dotCls = st === "active" ? "green" : st === "paused" ? "amber" : st === "available" ? "cyan" : "red";
-  const stLabel = st === "active" ? "Aktif Oturum" : st === "paused" ? "Duraklatıldı" : st === "available" ? "Boş (Hazır)" : "Bağlantı Koptu";
-  stLine.innerHTML = `<i class="dot ${dotCls}"></i> ${stLabel}`;
+  const dotCls = st === "active" ? "green" : st === "paused" ? "amber" : st === "available" ? "cyan" : st === "maintenance" ? "purple" : "red";
+  const stLabel = st === "active" ? "Aktif Oturum" : st === "paused" ? "Duraklatıldı" : st === "available" ? "Boş (Hazır)" : st === "maintenance" ? `Bakımda (${pc.maintenance_note || "Arıza"})` : "Bağlantı Koptu";
+  stLine.innerHTML = `<i class="dot ${dotCls}"></i> ${esc(stLabel)}`;
 
   $("#drawer-tamper-box").classList.toggle("hidden", !pc.tamper_active);
 
@@ -208,6 +211,12 @@ function renderDrawer() {
   const wCount = (pc.visible_wifis || []).length;
   wifiBtn.classList.toggle("on", Boolean(pc.wifi_ssid));
   wifiBtn.textContent = pc.wifi_ssid ? `${pc.wifi_ssid} (${wCount})` : `Wi-Fi Yok (${wCount})`;
+
+  const maintBtn = $("#btn-toggle-maintenance");
+  if (maintBtn) {
+    maintBtn.classList.toggle("on", Boolean(pc.maintenance));
+    maintBtn.textContent = pc.maintenance ? "Bakımda (Çıkar)" : "Kullanıma Hazır";
+  }
 
   $("#drawer-heartbeat-text").textContent = pc.online
     ? `Çevrimiçi • CPU %${Math.round(pc.cpu_pct)} • RAM %${Math.round(pc.ram_pct)}`
@@ -285,6 +294,7 @@ function openNotificationsModal() {
         usb_write_request: "USB YAZMA TALEBİ",
         wifi_request: "YETKİSİZ WI-FI / HOTSPOT",
         help_request: "YARDIM / ARIZA",
+        hardware_unplug: "DONANIM SÖKÜLME UYARISI",
         tamper_alert: "GÜVENLİK ALARMI",
       };
       const hasEvidence = Boolean(p.evidence_b64);
@@ -306,8 +316,8 @@ function openNotificationsModal() {
         ${identityBlock}
         <div class="notif-actions">
           ${hasEvidence ? `<button class="btn btn-dark btn-sm" data-evidence-idx="${esc(n.id)}">Kanıtı Gör</button>` : ""}
-          ${n.type === "tamper_alert" || n.type === "help_request"
-            ? `<button class="btn btn-danger btn-sm" data-resolve="${esc(n.id)}" data-dec="dismissed">${n.type === "help_request" ? "İlgilenildi (Kapat)" : "Alarmı Kapat"}</button>`
+          ${n.type === "tamper_alert" || n.type === "help_request" || n.type === "hardware_unplug"
+            ? `<button class="btn btn-danger btn-sm" data-resolve="${esc(n.id)}" data-dec="dismissed">${n.type === "help_request" ? "İlgilenildi (Kapat)" : "Uyarıyı Kapat"}</button>`
             : `<button class="btn btn-dark btn-sm" data-resolve="${esc(n.id)}" data-dec="rejected">${n.type === "wifi_request" ? "Engelli Kalsın" : "Reddet"}</button>
                <button class="btn btn-cyan btn-sm" data-resolve="${esc(n.id)}" data-dec="approved">${isSess ? "Onayla ve Oturumu Aç" : n.type === "wifi_request" ? "Bu Oturumda İzin Ver" : "Onayla"}</button>`}
         </div>
@@ -474,10 +484,42 @@ async function loadStudents() {
     const pwCell = s.has_password
       ? `<span class="pill-ok" title="Öğrenci kilit ekranından kendi şifresiyle giriş yapabilir ve Profil Kasası aktif olur.">Şifre Var</span>`
       : `<span class="pill-warn" title="Şifre yok. Kurulum Kodu vererek öğrencinin kendi şifresini belirlemesini sağlayabilirsiniz.">Şifre Yok</span>`;
+    const banBadge = s.is_banned
+      ? ` <span class="pill-ban" title="${esc(s.ban_reason || 'Kural ihlali')} • Bitiş: ${esc(String(s.banned_until || '').slice(0, 16).replace('T', ' '))}">Yasaklı</span>`
+      : (s.tamper_strikes > 0 ? ` <span class="pill-warn" title="Anti-Tamper ihlal sayısı (3 ihlalde otomatik 3 gün ban)">${s.tamper_strikes}/3 İhlal</span>` : "");
     const codeBtn = ` <button class="btn btn-dark btn-sm" data-setup-code="${esc(s.student_no)}" data-st-name="${esc(s.full_name)}" title="15 dk geçerli 6 haneli tek kullanımlık kod üretir; öğrenci kilit ekranından kendi şifresini belirler (ilk giriş veya unutulan şifre için).">Kurulum Kodu</button>`;
     const pwBtn = isAdmin ? ` <button class="btn btn-dark btn-sm" data-set-pw="${esc(s.student_no)}" data-st-name="${esc(s.full_name)}" title="Yönetici olarak doğrudan şifre ata.">Ayarla</button>` : "";
-    return `<tr><td>${esc(s.student_no)}</td><td>${esc(s.full_name)}</td><td>${esc(s.class_name)}</td><td>${pwCell}${codeBtn}${pwBtn}</td><td>${mb} / 50 MB</td></tr>`;
+    const banBtn = isAdmin
+      ? (s.is_banned
+          ? ` <button class="btn btn-cyan btn-sm" data-unban-st="${esc(s.student_no)}" title="Yasağı kaldır ve ihlal puanını sıfırla">Yasağı Kaldır</button>`
+          : ` <button class="btn btn-danger-outline btn-sm" data-ban-st="${esc(s.student_no)}" data-st-name="${esc(s.full_name)}" title="Öğrenciye geçici kütüphane yasağı koy">Yasakla</button>`)
+      : "";
+    return `<tr><td>${esc(s.student_no)}</td><td>${esc(s.full_name)}${banBadge}</td><td>${esc(s.class_name)}</td><td>${pwCell}${codeBtn}${pwBtn}${banBtn}</td><td>${mb} / 50 MB</td></tr>`;
   }).join("") || `<tr><td colspan="5" class="muted">Kayıtlı öğrenci yok.</td></tr>`;
+
+  $$("[data-unban-st]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      await api(`/api/students/${encodeURIComponent(b.dataset.unbanSt)}/ban`, { method: "DELETE" });
+      toast("Öğrencinin kütüphane yasağı kaldırıldı");
+      loadStudents();
+    } catch (err) { toast(err.message, true); }
+  }));
+
+  $$("[data-ban-st]").forEach((b) => b.addEventListener("click", () => {
+    openPromptModal(
+      `${b.dataset.stName} (${b.dataset.banSt}) — Geçici Kütüphane Yasağı`,
+      `<label class="field"><span>Yasak Süresi (Gün)</span><input id="ban-days" type="number" min="1" max="90" value="3" /></label>
+       <label class="field"><span>Gerekçe</span><input id="ban-reason" type="text" placeholder="Örn: Kilit ekranına tekrarlı müdahale" /></label>`,
+      async () => {
+        const days = parseInt($("#ban-days").value, 10) || 3;
+        const reason = $("#ban-reason").value.trim() || "Kütüphane kural ihlali";
+        await api(`/api/students/${encodeURIComponent(b.dataset.banSt)}/ban`, { method: "POST", body: { days, reason } });
+        toast(`${b.dataset.stName} ${days} gün yasaklandı`);
+        loadStudents();
+      }
+    );
+    $("#mp-confirm").textContent = "Yasakla";
+  }));
 
   $$("[data-setup-code]").forEach((b) => b.addEventListener("click", async () => {
     try {
@@ -677,6 +719,101 @@ window.__aksuCompleteTraining = async () => {
 $("#btn-open-training")?.addEventListener("click", () => {
   window.AksuGuide?.openDailyTraining(false);
 });
+
+$("#btn-toggle-maintenance")?.addEventListener("click", () => {
+  const pc = state.pcs.find((p) => p.pc_id === state.selectedPcId);
+  if (!pc) return;
+  if (pc.maintenance) {
+    api(`/api/pcs/${pc.pc_id}/maintenance`, { method: "POST", body: { maintenance: false, note: "" } })
+      .then(() => { toast(`${pc.pc_id} bakımdan çıkarıldı`); refreshFloor(); })
+      .catch((e) => toast(e.message, true));
+  } else {
+    openPromptModal(
+      `${pc.pc_id} — Arıza / Bakım Moduna Al`,
+      `<label class="field"><span>Arıza / Bakım Notu</span><input id="maint-note" type="text" placeholder="Örn: Fare sol tık bozuk / Monitör kablosu gevşek" /></label>`,
+      async () => {
+        const note = $("#maint-note").value.trim();
+        await api(`/api/pcs/${pc.pc_id}/maintenance`, { method: "POST", body: { maintenance: true, note } });
+        toast(`${pc.pc_id} bakım moduna alındı`);
+        await refreshFloor();
+      }
+    );
+    $("#mp-confirm").textContent = "Bakıma Al";
+  }
+});
+
+$("#btn-open-handover")?.addEventListener("click", async () => {
+  let recentHtml = "";
+  try {
+    const h = await api("/api/handover?limit=5");
+    if (h.checklists?.length) {
+      recentHtml = `<div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);font-size:11.5px;">
+        <div class="muted" style="margin-bottom:4px;">Son Devir-Teslim Kayıtları:</div>
+        ${h.checklists.slice(0, 3).map((c) => `<div>• <strong>${esc(c.operator_name || c.operator_username)}</strong> (${esc(String(c.created_at).slice(0, 16).replace("T", " "))}) — ${c.peripherals_ok ? "Ekipman Tam" : "EKSİK"}${c.notes ? ` • ${esc(c.notes)}` : ""}</div>`).join("")}
+      </div>`;
+    }
+  } catch {}
+  openPromptModal(
+    "Günlük Nöbetçi Devir-Teslim & Kapanış Kontrolü",
+    `<label class="check-row"><input id="ho-periph" type="checkbox" checked /> Tüm masalarda fare, klavye ve kulaklıklar eksiksiz</label>
+     <label class="check-row"><input id="ho-maint" type="checkbox" checked /> Arızalı PC varsa Bakım Moduna alındı</label>
+     <label class="check-row"><input id="ho-clean" type="checkbox" checked /> Gün sonu temizliği / oturum kontrolleri yapıldı</label>
+     <label class="field"><span>Nöbetçi Notu (opsiyonel)</span><input id="ho-notes" type="text" placeholder="Örn: PC-04 kulaklığı tamir bekliyor..." /></label>
+     ${recentHtml}`,
+    async () => {
+      await api("/api/handover", {
+        method: "POST",
+        body: {
+          peripherals_ok: $("#ho-periph").checked,
+          maintenance_marked: $("#ho-maint").checked,
+          cleanup_done: $("#ho-clean").checked,
+          notes: $("#ho-notes").value.trim(),
+        },
+      });
+      toast("Devir-teslim kontrol listesi kaydedildi!");
+    }
+  );
+  $("#mp-confirm").textContent = "Kaydet ve Teslim Et";
+});
+
+async function openWaitlistModal() {
+  const res = await api("/api/waitlist");
+  const rows = (res.waitlist || []).length
+    ? res.waitlist.map((w, idx) => `
+        <div class="proc-item">
+          <span><strong>#${idx + 1} ${esc(w.student_name)}</strong> <small class="muted">${esc(w.class_name || "-")} • ${esc(w.student_no || "-")} • ${w.requested_minutes} dk</small></span>
+          <button type="button" class="btn btn-danger-outline btn-sm" data-del-wl="${w.id}">Çıkar</button>
+        </div>`).join("")
+    : `<div class="muted" style="font-size:12px;">Sırada bekleyen öğrenci yok.</div>`;
+
+  openPromptModal(
+    "Salon Bekleme Sırası (Waitlist)",
+    `<div style="display:flex;flex-direction:column;gap:6px;max-height:180px;overflow-y:auto;margin-bottom:8px;">${rows}</div>
+     <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+       <div class="row-gap">
+         <input id="wl-name" type="text" placeholder="Öğrenci Ad Soyad" style="flex:1;" />
+         <input id="wl-no" type="text" placeholder="Okul No" style="width:90px;" />
+         <input id="wl-cls" type="text" placeholder="Sınıf" style="width:70px;" />
+       </div>
+     </div>`,
+    async () => {
+      const name = $("#wl-name").value.trim();
+      if (!name) return;
+      await api("/api/waitlist", {
+        method: "POST",
+        body: { student_name: name, student_no: $("#wl-no").value.trim(), class_name: $("#wl-cls").value.trim(), requested_minutes: 40 },
+      });
+      toast(`${name} sıraya eklendi`);
+    }
+  );
+  $("#mp-confirm").textContent = "Sıraya Ekle";
+  $$("[data-del-wl]").forEach((btn) => btn.addEventListener("click", async () => {
+    await api(`/api/waitlist/${btn.dataset.delWl}`, { method: "DELETE" });
+    toast("Sıradan çıkarıldı");
+    openWaitlistModal();
+  }));
+}
+$("#btn-open-waitlist")?.addEventListener("click", openWaitlistModal);
 
 // Dropdown toggles
 $("#btn-bulk-menu").addEventListener("click", (e) => { e.stopPropagation(); $("#bulk-menu").classList.toggle("hidden"); });

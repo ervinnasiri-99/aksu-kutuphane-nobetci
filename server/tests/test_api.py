@@ -349,3 +349,52 @@ def test_daily_mandatory_duty_training_flow(client: TestClient):
     assert st_duty_after["completed_today"] is True
 
 
+def test_maintenance_ban_handover_waitlist_and_hardware_unplug(client: TestClient):
+    admin_hdr = _login(client, "ogretmen", "aksu2026")
+    duty_hdr = _login(client, "nobetci", "nobetci2026")
+
+    # 1. PC Maintenance mode blocks session start
+    m1 = client.post("/api/pcs/PC-08/maintenance", headers=duty_hdr, json={"maintenance": True, "note": "Fare bozuk"})
+    assert m1.status_code == 200
+    assert m1.json()["pc"]["maintenance"] == 1
+    blocked = client.post(
+        "/api/pcs/PC-08/session/start",
+        headers=admin_hdr,
+        json={"student_name": "Deneme", "duration_minutes": 40},
+    )
+    assert blocked.status_code == 400
+    m2 = client.post("/api/pcs/PC-08/maintenance", headers=duty_hdr, json={"maintenance": False, "note": ""})
+    assert m2.status_code == 200 and m2.json()["pc"]["maintenance"] == 0
+
+    # 2. Student 3-strike auto-ban & admin-only unban
+    client.post("/api/students", headers=admin_hdr, json={"student_no": "950", "full_name": "Yaramaz Öğrenci", "class_name": "10-C", "password": "pass1234"})
+    client.post("/api/pcs/PC-08/session/start", headers=admin_hdr, json={"student_no": "950", "student_name": "Yaramaz Öğrenci", "class_name": "10-C", "duration_minutes": 40})
+    with client.websocket_connect(f"/ws/agent/PC-08?token={AGENT_SECRET}") as ws:
+        ws.receive_json()
+        for i in range(3):
+            ws.send_json({"type": "tamper_alert", "event": "tamper_tool", "detail": f"Deneme {i+1}"})
+        ws.send_json({"type": "hardware_unplug", "detail": "USB fare söküldü"})
+        ws.send_json({"type": "register", "hostname": "PC-08", "mac": "AA:BB:CC:DD:EE:08", "os": "Windows 11"})
+        ws.receive_json()
+
+    # Duty cannot unban (403)
+    assert client.delete("/api/students/950/ban", headers=duty_hdr).status_code == 403
+    # Banned student cannot start session (403)
+    client.post("/api/pcs/PC-08/session/end", headers=admin_hdr, json={"close_apps": True})
+    assert client.post("/api/pcs/PC-08/session/start", headers=admin_hdr, json={"student_no": "950", "student_name": "Yaramaz Öğrenci", "duration_minutes": 40}).status_code == 403
+    # Admin unbans student
+    assert client.delete("/api/students/950/ban", headers=admin_hdr).status_code == 200
+
+    # 3. Handover checklist
+    ho = client.post("/api/handover", headers=duty_hdr, json={"peripherals_ok": True, "maintenance_marked": True, "cleanup_done": True, "notes": "Her şey tam"})
+    assert ho.status_code == 200
+    assert len(client.get("/api/handover", headers=admin_hdr).json()["checklists"]) >= 1
+
+    # 4. Waitlist queue
+    w = client.post("/api/waitlist", headers=duty_hdr, json={"student_no": "951", "student_name": "Sıradaki Öğrenci", "class_name": "9-A", "requested_minutes": 40})
+    assert w.status_code == 200
+    wid = w.json()["entry"]["id"]
+    assert client.delete(f"/api/waitlist/{wid}", headers=duty_hdr).status_code == 200
+
+
+

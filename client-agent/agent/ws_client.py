@@ -186,6 +186,9 @@ class Client:
                     if tamper_hit:
                         self.send(ws, tamper_hit)
                         self.emit("message", tamper_hit)
+                    hw_hit = self._detector.check_hardware_unplug()
+                    if hw_hit:
+                        self.send(ws, hw_hit)
                     wifi_conn = self._cached_wifi_conn
                     wifi_ssid = wifi_conn["ssid"] if wifi_conn else ""
                     if wifi_ssid and not is_ssid_allowed(wifi_ssid, self.allowed_wifis, self.session_approved_wifis):

@@ -284,6 +284,27 @@ class Database:
                     note TEXT NOT NULL DEFAULT 'daily keepalive',
                     pinged_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS handover_checklists (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    operator_username TEXT NOT NULL,
+                    operator_name TEXT NOT NULL DEFAULT '',
+                    peripherals_ok INTEGER NOT NULL DEFAULT 1,
+                    maintenance_marked INTEGER NOT NULL DEFAULT 1,
+                    cleanup_done INTEGER NOT NULL DEFAULT 1,
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS waitlist (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    student_no TEXT NOT NULL DEFAULT '',
+                    student_name TEXT NOT NULL,
+                    class_name TEXT NOT NULL DEFAULT '',
+                    requested_minutes INTEGER NOT NULL DEFAULT 40,
+                    added_by TEXT NOT NULL DEFAULT 'nobetci',
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             # Safe additive migrations for existing SQLite databases
@@ -291,6 +312,11 @@ class Database:
                 "ALTER TABLE sessions ADD COLUMN auth_method TEXT NOT NULL DEFAULT 'password'",
                 "ALTER TABLE students ADD COLUMN setup_code_hash TEXT",
                 "ALTER TABLE students ADD COLUMN setup_code_expires TEXT",
+                "ALTER TABLE students ADD COLUMN banned_until TEXT",
+                "ALTER TABLE students ADD COLUMN ban_reason TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE students ADD COLUMN tamper_strikes INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE pcs ADD COLUMN maintenance INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE pcs ADD COLUMN maintenance_note TEXT NOT NULL DEFAULT ''",
             ):
                 try:
                     conn.execute(alter_sql)
@@ -533,16 +559,34 @@ class Database:
 
     # ---------- Students ----------
     @staticmethod
-    def _public_student(row: Any) -> Dict[str, Any]:
+    def _is_ban_active(banned_until: Any) -> bool:
+        if not banned_until:
+            return False
+        now_dt = datetime.now().astimezone()
+        try:
+            dt = banned_until if isinstance(banned_until, datetime) else datetime.fromisoformat(str(banned_until))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=now_dt.tzinfo)
+            return dt > now_dt
+        except ValueError:
+            return False
+
+    @classmethod
+    def _public_student(cls, row: Any) -> Dict[str, Any]:
         d = dict(row)
         d["has_password"] = bool(d.pop("password_hash", None))
+        d.pop("setup_code_hash", None)
         d["vault_used_bytes"] = int(d.get("vault_used_bytes") or 0)
+        d["tamper_strikes"] = int(d.get("tamper_strikes") or 0)
+        d["banned_until"] = d.get("banned_until") or ""
+        d["ban_reason"] = d.get("ban_reason") or ""
+        d["is_banned"] = cls._is_ban_active(d["banned_until"])
         return d
 
     def search_students(self, query: str = "", class_name: str = "", limit: int = 100) -> List[Dict[str, Any]]:
         q = f"%{query.strip()}%"
         with self.connect() as conn:
-            sql = "SELECT id, student_no, full_name, class_name, password_hash, password_updated_at, vault_used_bytes, created_at FROM students WHERE 1=1"
+            sql = "SELECT id, student_no, full_name, class_name, password_hash, password_updated_at, vault_used_bytes, banned_until, ban_reason, tamper_strikes, created_at FROM students WHERE 1=1"
             params: List[Any] = []
             if query.strip():
                 sql += " AND (student_no LIKE ? OR LOWER(full_name) LIKE LOWER(?) OR LOWER(class_name) LIKE LOWER(?))"
@@ -642,6 +686,122 @@ class Database:
         updated = self.set_student_password(s_no, pw)
         return updated, ""
 
+    def ban_student(self, student_no: str, days: int = 3, reason: str = "Kütüphane kural ihlali") -> Optional[Dict[str, Any]]:
+        s_no = (student_no or "").strip()
+        until = (datetime.now().astimezone() + timedelta(days=max(1, int(days)))).isoformat(timespec="seconds")
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE students SET banned_until = ?, ban_reason = ? WHERE student_no = ?",
+                (until, (reason or "Kütüphane kural ihlali").strip(), s_no),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM students WHERE student_no = ?", (s_no,)).fetchone()
+            return self._public_student(row)
+
+    def unban_student(self, student_no: str) -> Optional[Dict[str, Any]]:
+        s_no = (student_no or "").strip()
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE students SET banned_until = NULL, ban_reason = '', tamper_strikes = 0 WHERE student_no = ?",
+                (s_no,),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM students WHERE student_no = ?", (s_no,)).fetchone()
+            return self._public_student(row)
+
+    def record_tamper_strike(self, student_no: str, reason: str = "Anti-Tamper ihlali") -> tuple[int, bool]:
+        """Increment student's tamper_strikes; auto-ban for 3 days on 3rd strike."""
+        s_no = (student_no or "").strip()
+        if not s_no:
+            return 0, False
+        st = self.get_student_by_no(s_no)
+        if not st:
+            return 0, False
+        strikes = int(st.get("tamper_strikes") or 0) + 1
+        auto_banned = strikes >= 3
+        with self.connect() as conn:
+            if auto_banned:
+                until = (datetime.now().astimezone() + timedelta(days=3)).isoformat(timespec="seconds")
+                conn.execute(
+                    "UPDATE students SET tamper_strikes = ?, banned_until = ?, ban_reason = ? WHERE student_no = ?",
+                    (strikes, until, f"3 kez Anti-Tamper ihlali ({reason})", s_no),
+                )
+            else:
+                conn.execute("UPDATE students SET tamper_strikes = ? WHERE student_no = ?", (strikes, s_no))
+        return strikes, auto_banned
+
+    def set_pc_maintenance(self, pc_id: str, maintenance: bool, note: str = "") -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE pcs SET maintenance = ?, maintenance_note = ? WHERE pc_id = ?",
+                (1 if maintenance else 0, (note or "").strip() if maintenance else "", pc_id),
+            )
+            if cur.rowcount == 0:
+                return None
+        return self.get_pc(pc_id)
+
+    def create_handover_checklist(
+        self,
+        operator_username: str,
+        operator_name: str,
+        peripherals_ok: bool,
+        maintenance_marked: bool,
+        cleanup_done: bool,
+        notes: str = "",
+    ) -> Dict[str, Any]:
+        now = now_iso()
+        with self.connect() as conn:
+            cur = conn.execute(
+                """INSERT INTO handover_checklists
+                   (operator_username, operator_name, peripherals_ok, maintenance_marked, cleanup_done, notes, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    operator_username,
+                    operator_name,
+                    1 if peripherals_ok else 0,
+                    1 if maintenance_marked else 0,
+                    1 if cleanup_done else 0,
+                    (notes or "").strip(),
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM handover_checklists WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+
+    def list_handover_checklists(self, limit: int = 30) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM handover_checklists ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_waitlist(self) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM waitlist ORDER BY id ASC").fetchall()
+            return [dict(r) for r in rows]
+
+    def add_waitlist(
+        self,
+        student_name: str,
+        student_no: str = "",
+        class_name: str = "",
+        requested_minutes: int = 40,
+        added_by: str = "nobetci",
+    ) -> Dict[str, Any]:
+        now = now_iso()
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO waitlist (student_no, student_name, class_name, requested_minutes, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (student_no.strip(), student_name.strip(), class_name.strip(), max(10, int(requested_minutes or 40)), added_by, now),
+            )
+            row = conn.execute("SELECT * FROM waitlist WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+
+    def remove_waitlist(self, entry_id: int) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM waitlist WHERE id = ?", (entry_id,))
+            return cur.rowcount > 0
+
     def get_last_ended_session_for_student(self, student_no: str, exclude_session_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
         s_no = (student_no or "").strip()
         if not s_no:
@@ -667,6 +827,10 @@ class Database:
         student = self.get_student_by_no(s_no)
         if not student:
             return None, "Okul numarası sistemde kayıtlı değil."
+        if self._is_ban_active(student.get("banned_until")):
+            until_str = str(student.get("banned_until") or "")[:16].replace("T", " ")
+            reason = str(student.get("ban_reason") or "Kütüphane kural ihlali")
+            return None, f"Kütüphane erişiminiz {until_str} tarihine kadar yasaklıdır. Gerekçe: {reason}"
         if not student.get("password_hash"):
             return None, "Bu okul numarası için şifre tanımlanmamış. Lütfen kütüphane formundan şifrenizi kaydedin."
         locked_until = student.get("locked_until")

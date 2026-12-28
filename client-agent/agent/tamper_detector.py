@@ -27,8 +27,36 @@ DEFAULT_TAMPER_TOOLS = frozenset({
     "msconfig.exe",
 })
 
+DEFAULT_VPN_TOOLS = frozenset({
+    "openvpn.exe",
+    "wireguard.exe",
+    "protonvpn.exe",
+    "psiphon3.exe",
+    "tor.exe",
+    "hotspotshield.exe",
+    "warp-svc.exe",
+    "cloudflare warp.exe",
+    "ultrasurf.exe",
+    "lantern.exe",
+})
+
 CLOCK_DRIFT_THRESHOLD_SECONDS = 60.0
 COOLDOWN_SECONDS = 15.0
+HARDWARE_UNPLUG_GRACE_SECONDS = 5.0
+
+
+def _count_win32_hid_devices() -> Optional[int]:
+    """Count attached keyboards/mice/HID peripherals on Windows via GetRawInputDeviceList (<1ms)."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        count = ctypes.c_uint(0)
+        cb_size = 16 if ctypes.sizeof(ctypes.c_void_p) == 8 else 8
+        ctypes.windll.user32.GetRawInputDeviceList(None, ctypes.byref(count), cb_size)
+        return int(count.value)
+    except Exception:
+        return None
 
 
 class TamperDetector:
@@ -38,6 +66,8 @@ class TamperDetector:
         self._clock_baseline: float = time.time() - time.monotonic()
         self._focus_steals: List[float] = []
         self._my_pid = os.getpid()
+        self._hid_baseline: Optional[int] = _count_win32_hid_devices()
+        self._hid_drop_since: Optional[float] = None
 
     def _allow_fire(self, event_key: str, now_m: Optional[float] = None) -> bool:
         now = time.monotonic() if now_m is None else now_m
@@ -77,6 +107,14 @@ class TamperDetector:
                         pass
                     if self._allow_fire(f"tool:{low}"):
                         return "tamper_tool", f"Yetkisiz sistem aracı tespit edildi ve kapatıldı: {raw_name}"
+                elif low in DEFAULT_VPN_TOOLS and low not in exempt:
+                    try:
+                        if hasattr(proc, "terminate"):
+                            proc.terminate()
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        pass
+                    if self._allow_fire(f"vpn:{low}"):
+                        return "vpn_proxy", f"VPN / Proxy aracı tespit edildi ve kapatıldı: {raw_name}"
                 elif low in banned:
                     try:
                         if hasattr(proc, "terminate"):
@@ -154,6 +192,39 @@ class TamperDetector:
             self._focus_steals.clear()
             if self._allow_fire("focus_tamper", now_m=now):
                 return "focus_tamper", "Kilit ekranı üzerine tekrarlı pencere açma girişimi tespit edildi."
+        return None
+
+    def check_hardware_unplug(
+        self,
+        device_count: Optional[int] = None,
+        now_m: Optional[float] = None,
+    ) -> Optional[Dict[str, str]]:
+        """Non-locking alert if USB keyboard/mouse/HID peripheral count stays dropped for >= 5s."""
+        cur = _count_win32_hid_devices() if device_count is None else device_count
+        if cur is None:
+            return None
+        now = time.monotonic() if now_m is None else now_m
+        if self._hid_baseline is None:
+            self._hid_baseline = cur
+            return None
+        if cur >= self._hid_baseline:
+            self._hid_baseline = cur
+            self._hid_drop_since = None
+            return None
+        if self._hid_drop_since is None:
+            self._hid_drop_since = now
+            return None
+        if now - self._hid_drop_since >= HARDWARE_UNPLUG_GRACE_SECONDS:
+            missing = self._hid_baseline - cur
+            self._hid_baseline = cur
+            self._hid_drop_since = None
+            if self._allow_fire("hardware_unplug", now_m=now):
+                return {
+                    "type": "hardware_unplug",
+                    "severity": "warning",
+                    "missing_count": str(missing),
+                    "detail": f"USB çevre birimi (klavye/fare/kulaklık) söküldü ve 5 sn boyunca geri takılmadı (-{missing} cihaz).",
+                }
         return None
 
     def run_all(

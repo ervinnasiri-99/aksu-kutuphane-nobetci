@@ -179,13 +179,18 @@ export function MiniWidget({
               <div className="flex items-center justify-between gap-2 text-xs text-white/85 font-medium">
                 <span className="truncate">{state.student_name || "Aktif oturum"}</span>
                 {state.vault_enabled ? (
-                  <span
-                    className="inline-flex items-center gap-1 text-[10.5px] text-cyan-200/90 shrink-0 tabular-nums"
-                    title="Şifreli giriş doğrulandı: Masaüstü ve Belgeleriniz oturum bitiminde Profil Kasanıza yedeklenir."
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForm(null);
+                      setGuideId((g) => (g === "vault_guest" ? null : "vault_guest"));
+                    }}
+                    className="electron-no-drag inline-flex items-center gap-1 text-[10.5px] text-cyan-200/90 hover:text-cyan-100 shrink-0 tabular-nums cursor-pointer"
+                    title="Profil Kasası (50 MB) rehber videosunu açmak için tıklayın"
                   >
                     <HardDrive className="size-3" />
                     {usedMb} / {quotaMb} MB
-                  </span>
+                  </button>
                 ) : (
                   <div className="electron-no-drag flex items-center gap-1 shrink-0">
                     <span className="rounded-full px-2 py-0.5 text-[10px] font-bold bg-amber-400/20 text-amber-200 border border-amber-300/40">
