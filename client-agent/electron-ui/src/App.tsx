@@ -261,7 +261,21 @@ export function App() {
                 status: "active",
                 student_name: `Öğrenci #${studentNo}`,
                 remaining_seconds: minutes * 60,
+                vault_enabled: true,
+                auth_method: "password",
               }));
+            }
+          }}
+          onSetupPassword={async (studentNo, setupCode, newPassword) => {
+            if (wsRef.current?.readyState === WebSocket.OPEN) {
+              sendBridge({
+                type: "setup_password",
+                student_no: studentNo,
+                setup_code: setupCode,
+                new_password: newPassword,
+              });
+            } else {
+              toast.success(`Demo: #${studentNo} için şifre oluşturuldu. Şimdi giriş yapabilirsiniz.`);
             }
           }}
           onOpenAdminPin={() => setAdminOpen(true)}

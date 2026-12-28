@@ -88,6 +88,7 @@ class Client:
         self._token = token
         self._http_base = http_base_from_ws(url)
         self._active_session_id = None
+        self._vault_enabled = False
         self.pc_id = pc_id
         self.url = url
         self.events = queue.Queue(maxsize=128)
@@ -248,15 +249,20 @@ class Client:
                     self.usb_write_enabled = bool(msg.get("usb_write_enabled", False))
                     set_usb_write_protect(readonly=not self.usb_write_enabled)
                     new_sid = msg.get("session_id")
+                    vault_enabled = bool(msg.get("vault_enabled", False))
                     if msg.get("status") == "active" and isinstance(new_sid, int) and new_sid > 0 and new_sid != self._active_session_id:
                         self._active_session_id = new_sid
+                        self._vault_enabled = vault_enabled
                         self.session_approved_wifis.clear()
-                        self.emit("vault_status", "Profil dosyalarınız indiriliyor…")
-                        threading.Thread(
-                            target=self._run_vault_down,
-                            args=(new_sid,),
-                            daemon=True,
-                        ).start()
+                        if vault_enabled:
+                            self.emit("vault_status", "Profil dosyalarınız indiriliyor…")
+                            threading.Thread(
+                                target=self._run_vault_down,
+                                args=(new_sid,),
+                                daemon=True,
+                            ).start()
+                    elif msg.get("status") == "active":
+                        self._vault_enabled = vault_enabled
                     self.emit("message", msg)
                 elif kind == "wifi_grant":
                     ssid = str(msg.get("ssid", "")).strip()
@@ -280,8 +286,10 @@ class Client:
                     if self._streamer:
                         self._streamer.stop()
                     ended_sid = self._active_session_id
+                    was_vault_enabled = self._vault_enabled
                     self._active_session_id = None
-                    if ended_sid:
+                    self._vault_enabled = False
+                    if ended_sid and was_vault_enabled:
                         self.emit("vault_status", "Profil dosyalarınız yedekleniyor…")
                         threading.Thread(
                             target=self._run_vault_up,

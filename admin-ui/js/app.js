@@ -240,6 +240,7 @@ function openSessionModal(mode = "start", pcId = null) {
     $("#ms-student-name").value = "";
     $("#ms-student-no").value = "";
     $("#ms-student-class").value = "";
+    if ($("#ms-notes")) $("#ms-notes").value = "";
     $("#ms-student-results").classList.add("hidden");
   }
   $("#ms-custom-mins").value = "";
@@ -471,11 +472,30 @@ async function loadStudents() {
   $("#students-table tbody").innerHTML = res.students.map((s) => {
     const mb = ((s.vault_used_bytes || 0) / (1024 * 1024)).toFixed(1);
     const pwCell = s.has_password
-      ? `<span class="pill-ok">Şifre Var</span>`
-      : `<span class="pill-warn">Şifre Yok</span>`;
-    const pwBtn = isAdmin ? ` <button class="btn btn-dark btn-sm" data-set-pw="${esc(s.student_no)}" data-st-name="${esc(s.full_name)}">Ayarla</button>` : "";
-    return `<tr><td>${esc(s.student_no)}</td><td>${esc(s.full_name)}</td><td>${esc(s.class_name)}</td><td>${pwCell}${pwBtn}</td><td>${mb} / 50 MB</td></tr>`;
+      ? `<span class="pill-ok" title="Öğrenci kilit ekranından kendi şifresiyle giriş yapabilir ve Profil Kasası aktif olur.">Şifre Var</span>`
+      : `<span class="pill-warn" title="Şifre yok. Kurulum Kodu vererek öğrencinin kendi şifresini belirlemesini sağlayabilirsiniz.">Şifre Yok</span>`;
+    const codeBtn = ` <button class="btn btn-dark btn-sm" data-setup-code="${esc(s.student_no)}" data-st-name="${esc(s.full_name)}" title="15 dk geçerli 6 haneli tek kullanımlık kod üretir; öğrenci kilit ekranından kendi şifresini belirler (ilk giriş veya unutulan şifre için).">Kurulum Kodu</button>`;
+    const pwBtn = isAdmin ? ` <button class="btn btn-dark btn-sm" data-set-pw="${esc(s.student_no)}" data-st-name="${esc(s.full_name)}" title="Yönetici olarak doğrudan şifre ata.">Ayarla</button>` : "";
+    return `<tr><td>${esc(s.student_no)}</td><td>${esc(s.full_name)}</td><td>${esc(s.class_name)}</td><td>${pwCell}${codeBtn}${pwBtn}</td><td>${mb} / 50 MB</td></tr>`;
   }).join("") || `<tr><td colspan="5" class="muted">Kayıtlı öğrenci yok.</td></tr>`;
+
+  $$("[data-setup-code]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      const data = await api(`/api/students/${encodeURIComponent(b.dataset.setupCode)}/setup-code`, { method: "POST" });
+      openPromptModal(
+        `${b.dataset.stName} (${b.dataset.setupCode}) — 6 Haneli Şifre Kurulum Kodu`,
+        `<div style="text-align:center;padding:8px 0;">
+           <div class="muted" style="font-size:12px;margin-bottom:8px;">Öğrenci kilit ekranında <strong>"Şifre Oluştur"</strong> butonuna basıp Okul No, bu kodu ve yeni şifresini girsin:</div>
+           <div class="font-tektur" style="font-size:36px;letter-spacing:8px;color:#00b8d9;padding:12px;border-radius:12px;background:rgba(0,184,217,0.10);border:1px solid rgba(0,184,217,0.35);user-select:all;">${esc(data.setup_code)}</div>
+           <div class="muted" style="font-size:11.5px;margin-top:10px;">Tek kullanımlıktır ve <strong>${esc(data.expires_minutes)} dakika</strong> boyunca geçerlidir. Şifreyi yalnızca öğrenci kendi belirler.</div>
+         </div>`,
+        async () => {}
+      );
+      $("#mp-confirm").textContent = "Tamam";
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }));
 
   $$("[data-set-pw]").forEach((b) => b.addEventListener("click", () => {
     openPromptModal(
@@ -750,6 +770,7 @@ $("#ms-confirm").addEventListener("click", async () => {
           class_name: $("#ms-student-class").value,
           duration_minutes: mins || 40,
           unlimited: mins === 0,
+          notes: ($("#ms-notes")?.value || "").trim(),
         },
       });
       toast(`${pcId} oturumu başlatıldı`);

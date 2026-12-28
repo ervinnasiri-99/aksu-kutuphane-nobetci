@@ -151,10 +151,18 @@ class Hub:
         news = await asyncio.to_thread(get_school_news, 6)
         sess = pc.get("session")
         vault_used = 0
+        auth_method = (sess.get("auth_method") if sess else None) or "password"
+        vault_enabled = bool(sess and auth_method == "password")
+        last_session_info = ""
         if sess and sess.get("student_no"):
             st = await asyncio.to_thread(self.db.get_student_by_no, sess["student_no"])
-            if st:
+            if st and vault_enabled:
                 vault_used = int(st.get("vault_used_bytes") or 0)
+            prev_s = await asyncio.to_thread(self.db.get_last_ended_session_for_student, sess["student_no"], sess.get("id"))
+            if prev_s and prev_s.get("started_at"):
+                ts = str(prev_s["started_at"]).replace("T", " ")[:16]
+                tag = " (Misafir)" if prev_s.get("auth_method") != "password" else ""
+                last_session_info = f"Son kullanım: {ts} • {prev_s['pc_id']}{tag}"
         common_extra = {
             "banned_apps": settings.get("banned_apps", []),
             "tamper_exempt_tools": settings.get("tamper_exempt_tools", []),
@@ -164,6 +172,9 @@ class Hub:
             "school_news": news,
             "bell_schedule": settings.get("bell_schedule", []),
             "emergency_pin_hash": settings.get("emergency_pin_hash", ""),
+            "vault_enabled": vault_enabled,
+            "auth_method": auth_method,
+            "last_session_info": last_session_info,
             "vault_used_bytes": vault_used,
             "vault_quota_bytes": VAULT_MAX_TOTAL_BYTES,
         }

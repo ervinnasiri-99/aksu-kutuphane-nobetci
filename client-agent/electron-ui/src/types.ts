@@ -59,6 +59,9 @@ export interface AgentState {
   bell_schedule: BellSchedule;
   vault_used_bytes: number;
   vault_quota_bytes: number;
+  vault_enabled: boolean;
+  auth_method: string;
+  last_session_info: string;
 }
 
 export const DEFAULT_BELL_SCHEDULE: {
@@ -152,11 +155,19 @@ export const INITIAL_STATE: AgentState = {
   watch_banner: null,
   tamper: null,
   drives: [],
-  school_announcement: "",
-  school_news: [],
+  school_announcement: "Kütüphane bilgisayarları ders, araştırma ve ödev amaçlıdır. Çalışmalarınız Profil Kasanıza otomatik yedeklenir.",
+  school_news: [
+    { title: "Cop 31 Sebebiyle Ertelenen Ortak Sınavlar Programı", date: "20.11.2026" },
+    { title: "2026-2027 Eğitim Öğretim Yılı I. Dönem I. Ortak Yazılı Sınav Programı", date: "27.10.2026" },
+    { title: "Okul Güvenliği Yönetim Ekibi Toplantı Kararları", date: "20.10.2026" },
+    { title: "Hazırlık Sınıfları Yeterlilik Sınavı Duyurusu", date: "14.09.2026" },
+  ],
   bell_schedule: DEFAULT_BELL_SCHEDULE,
   vault_used_bytes: 12 * 1024 * 1024,
   vault_quota_bytes: 50 * 1024 * 1024,
+  vault_enabled: true,
+  auth_method: "password",
+  last_session_info: "Son kullanım: 2026-12-28 14:10 • PC-03",
 };
 
 declare global {

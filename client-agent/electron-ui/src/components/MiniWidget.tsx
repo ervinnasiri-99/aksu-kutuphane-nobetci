@@ -61,9 +61,10 @@ export function MiniWidget({
   const dragOffset = useRef<{ dx: number; dy: number } | null>(null);
 
   useEffect(() => {
-    const height = mini ? 62 : form ? 345 : state.mode === "demo" ? 204 : 162;
+    const extraInfo = state.last_session_info ? 18 : 0;
+    const height = mini ? 62 : (form ? 345 : state.mode === "demo" ? 204 : 164) + extraInfo;
     window.aksuClient?.resizeWidget(360, height);
-  }, [mini, form, state.mode]);
+  }, [mini, form, state.mode, state.last_session_info]);
 
   const onDragStart = (e: React.PointerEvent) => {
     if (isElectron) return;
@@ -158,19 +159,55 @@ export function MiniWidget({
 
         {!mini && (
           <>
-            <div className="flex items-center justify-between gap-2 text-xs text-white/85 font-medium">
-              <span className="truncate">{state.student_name || "Aktif oturum"}</span>
-              <span className="inline-flex items-center gap-1 text-[10.5px] text-cyan-200/90 shrink-0 tabular-nums">
-                <HardDrive className="size-3" />
-                {usedMb} / {quotaMb} MB
-              </span>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2 text-xs text-white/85 font-medium">
+                <span className="truncate">{state.student_name || "Aktif oturum"}</span>
+                {state.vault_enabled ? (
+                  <span
+                    className="inline-flex items-center gap-1 text-[10.5px] text-cyan-200/90 shrink-0 tabular-nums"
+                    title="Şifreli giriş doğrulandı: Masaüstü ve Belgeleriniz oturum bitiminde Profil Kasanıza yedeklenir."
+                  >
+                    <HardDrive className="size-3" />
+                    {usedMb} / {quotaMb} MB
+                  </span>
+                ) : (
+                  <div className="electron-no-drag flex items-center gap-1 shrink-0">
+                    <span className="rounded-full px-2 py-0.5 text-[10px] font-bold bg-amber-400/20 text-amber-200 border border-amber-300/40">
+                      Misafir • Kasa Kapalı
+                    </span>
+                    <GlassPopover from="top">
+                      <GlassPopoverTrigger
+                        aria-label="Misafir oturum bilgisi"
+                        className="!h-5 !w-5 !p-0 text-amber-200"
+                      >
+                        <Info className="size-3" />
+                      </GlassPopoverTrigger>
+                      <GlassPopoverContent over="edge" side="top" className="text-xs w-64">
+                        Bu oturum şifresiz (Misafir / Yönetici) açıldığı için kişisel Profil
+                        Kasası güvenlik gereği kapalıdır. Dosyalarınız yedeklenmez; kasanızı
+                        kullanmak için kilit ekranından kendi şifrenizle giriş yapın.
+                      </GlassPopoverContent>
+                    </GlassPopover>
+                  </div>
+                )}
+              </div>
+              {state.last_session_info && (
+                <div
+                  className="text-[10.5px] text-white/60 truncate"
+                  title="Hesabınızın bir önceki kütüphane oturumu — size ait değilse nöbetçiye bildirin."
+                >
+                  {state.last_session_info}
+                </div>
+              )}
             </div>
-            <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-sky-300 transition-all duration-300"
-                style={{ width: `${vaultPct}%` }}
-              />
-            </div>
+            {state.vault_enabled && (
+              <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-sky-300 transition-all duration-300"
+                  style={{ width: `${vaultPct}%` }}
+                />
+              </div>
+            )}
 
             <div className="electron-no-drag flex items-center justify-between gap-1.5 flex-wrap">
               {!state.unlimited && (

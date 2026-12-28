@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { Bell, Clock, ShieldCheck } from "lucide-react";
+import { Bell, Clock, KeyRound, ShieldCheck } from "lucide-react";
 import {
   GlassActionButton,
   GlassButton,
@@ -7,6 +7,11 @@ import {
   GlassTabs,
 } from "@/components/liquid-glass";
 import { GlassInput } from "@/components/liquid-glass/glass-input";
+import {
+  GlassPopover,
+  GlassPopoverContent,
+  GlassPopoverTrigger,
+} from "@/components/liquid-glass/glass-popover";
 import { LiquidGlassClock } from "@/components/LiquidGlassClock";
 import type { AgentState, BellSchedule, BellSlot, SchoolNewsItem, WallpaperKey } from "@/types";
 
@@ -86,16 +91,21 @@ const SessionDock = memo(function SessionDock({
   denied,
   feedback,
   onRequestSession,
+  onSetupPassword,
 }: {
   wallpaper: WallpaperKey;
   online: boolean;
   denied: boolean;
   feedback: string;
   onRequestSession: (studentNo: string, password: string, minutes: number) => Promise<void>;
+  onSetupPassword: (studentNo: string, setupCode: string, newPassword: string) => Promise<void>;
 }) {
   const theme = THEME_CONFIG[wallpaper];
   const noRef = useRef<HTMLInputElement>(null);
   const pwRef = useRef<HTMLInputElement>(null);
+  const setupNoRef = useRef<HTMLInputElement>(null);
+  const setupCodeRef = useRef<HTMLInputElement>(null);
+  const setupPwRef = useRef<HTMLInputElement>(null);
   const [duration, setDuration] = useState<"10" | "40" | "80">("40");
 
   const handleSubmit = async () => {
@@ -107,6 +117,19 @@ const SessionDock = memo(function SessionDock({
     await onRequestSession(sNo, sPw, Number(duration));
     if (noRef.current) noRef.current.value = "";
     if (pwRef.current) pwRef.current.value = "";
+  };
+
+  const handleSetupSubmit = async () => {
+    const sNo = (setupNoRef.current?.value || "").trim();
+    const sCode = (setupCodeRef.current?.value || "").trim();
+    const sNewPw = (setupPwRef.current?.value || "").trim();
+    if (!sNo || !sCode || sNewPw.length < 4) {
+      throw new Error("Okul no, 6 haneli kod ve en az 4 karakterli şifre gerekli.");
+    }
+    await onSetupPassword(sNo, sCode, sNewPw);
+    if (setupNoRef.current) setupNoRef.current.value = "";
+    if (setupCodeRef.current) setupCodeRef.current.value = "";
+    if (setupPwRef.current) setupPwRef.current.value = "";
   };
 
   return (
@@ -165,6 +188,62 @@ const SessionDock = memo(function SessionDock({
         Başlat
       </GlassActionButton>
 
+      <GlassPopover from="top">
+        <GlassPopoverTrigger
+          aria-label="Şifre oluştur veya sıfırla"
+          className="!h-9 !px-3 text-white text-xs font-semibold gap-1.5"
+          title="İlk kez giriyorsan veya şifreni unuttuysan nöbetçiden 6 haneli kod alıp buradan kendi şifreni belirle"
+        >
+          <KeyRound className="size-3.5" />
+          <span>Şifre Oluştur</span>
+        </GlassPopoverTrigger>
+        <GlassPopoverContent over="edge" side="top" className="w-72 space-y-2.5 text-xs text-white">
+          <div className="font-bold text-sm">Kendi Şifreni Belirle</div>
+          <p className="text-[11.5px] text-white/80 leading-relaxed">
+            İlk kez giriyorsan veya şifreni unuttuysan nöbetçiden{" "}
+            <strong>6 haneli tek kullanımlık kurulum kodu</strong> al. Şifreni yalnızca
+            sen bilirsin; Profil Kasan sadece kendi şifrenle açılır.
+          </p>
+          <GlassInput
+            ref={setupNoRef}
+            size="sm"
+            clearable={false}
+            placeholder="Okul No"
+            className="w-full"
+          />
+          <GlassInput
+            ref={setupCodeRef}
+            size="sm"
+            clearable={false}
+            placeholder="6 Haneli Kurulum Kodu"
+            className="w-full"
+          />
+          <GlassInput
+            ref={setupPwRef}
+            size="sm"
+            clearable={false}
+            type="password"
+            placeholder="Yeni Şifre (en az 4 karakter)"
+            className="w-full"
+          />
+          <div className="flex justify-end pt-1">
+            <GlassActionButton
+              material="tinted"
+              size="sm"
+              className={theme.accentBtnClass}
+              pendingLabel="Kaydediliyor"
+              successLabel="Oluşturuldu"
+              errorLabel="Hatalı Bilgi"
+              resetAfter={2500}
+              disabled={!online || denied}
+              onAction={handleSetupSubmit}
+            >
+              Şifreyi Kaydet
+            </GlassActionButton>
+          </div>
+        </GlassPopoverContent>
+      </GlassPopover>
+
       {feedback && (
         <span
           className="text-xs font-semibold pl-1 max-w-xs truncate"
@@ -180,7 +259,10 @@ const SessionDock = memo(function SessionDock({
 function computeNextBell(schedule: BellSchedule): string {
   if (!schedule) return "";
   const now = new Date();
-  const day = now.getDay(); // 0=Sun, 5=Fri, 6=Sat
+  const params = new URLSearchParams(window.location.search);
+  const simDay = params.get("day");
+  const simTime = params.get("time");
+  const day = simDay !== null && /^[0-6]$/.test(simDay) ? Number(simDay) : now.getDay();
   if (day === 0 || day === 6) return "Hafta sonu";
   const slots: BellSlot[] = Array.isArray(schedule)
     ? schedule
@@ -190,7 +272,11 @@ function computeNextBell(schedule: BellSchedule): string {
     ? schedule.mon_tue || schedule.weekdays || []
     : schedule.weekdays || [];
   if (!slots.length) return "";
-  const curMins = now.getHours() * 60 + now.getMinutes();
+  let curMins = now.getHours() * 60 + now.getMinutes();
+  if (simTime && /^\d{1,2}:\d{2}$/.test(simTime)) {
+    const [sh, sm] = simTime.split(":").map(Number);
+    curMins = sh * 60 + sm;
+  }
   for (const slot of slots) {
     const [hh, mm] = String(slot.time || "").split(":").map(Number);
     if (!Number.isFinite(hh) || !Number.isFinite(mm)) continue;
@@ -303,22 +389,24 @@ const InfoCard = memo(function InfoCard({
           <div className="flex items-start gap-2.5">
             <span style={{ color: theme.accentText }}>✦</span>
             <span>
-              <strong>Profil Kasası (50 MB):</strong> Masaüstü ve Belgeleriniz oturum
-              kapanınca yedeklenir, başka PC&apos;de geri gelir.
+              <strong>Profil Kasası (50 MB • Şifre Korumalı):</strong> Masaüstü ve
+              Belgeleriniz yalnızca kendi şifrenizle girişte açılır; misafir oturumlarda
+              kasa güvenlik gereği kapalıdır.
             </span>
           </div>
           <div className="flex items-start gap-2.5">
             <span style={{ color: theme.accentText }}>✦</span>
             <span>
-              <strong>USB Koruması:</strong> Bellekler salt okunurdur; yazma izni için
-              oturum açıkken sağ üst panelden talep gönderin.
+              <strong>İlk Giriş / Şifre Unuttum:</strong> Nöbetçiden 6 haneli tek
+              kullanımlık kod alıp <em>Şifre Oluştur</em> butonundan kendi şifrenizi
+              belirleyebilirsiniz.
             </span>
           </div>
           <div className="flex items-start gap-2.5">
             <span style={{ color: theme.accentText }}>✦</span>
             <span>
-              <strong>Süre Uzatma:</strong> Süre bitince uygulamalarınız kapanmaz;
-              nöbetçiden ek süre isteyebilirsiniz.
+              <strong>USB &amp; Ek Süre:</strong> Bellekler salt okunurdur; yazma izni ve
+              ek süre için oturum açıkken sağ üst panelden talep gönderin.
             </span>
           </div>
         </div>
@@ -351,6 +439,7 @@ interface LockScreenProps {
   state: AgentState;
   wallpaper: WallpaperKey;
   onRequestSession: (studentNo: string, password: string, minutes: number) => Promise<void>;
+  onSetupPassword: (studentNo: string, setupCode: string, newPassword: string) => Promise<void>;
   onOpenAdminPin: () => void;
 }
 
@@ -358,6 +447,7 @@ export function LockScreen({
   state,
   wallpaper,
   onRequestSession,
+  onSetupPassword,
   onOpenAdminPin,
 }: LockScreenProps) {
   const theme = THEME_CONFIG[wallpaper];
@@ -493,6 +583,7 @@ export function LockScreen({
               denied={state.denied}
               feedback={state.feedback}
               onRequestSession={onRequestSession}
+              onSetupPassword={onSetupPassword}
             />
           )}
 

@@ -244,6 +244,18 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
         if not student_name:
             raise HTTPException(status_code=400, detail="Öğrenci adı veya okul numarası gereklidir")
 
+        is_admin = op.get("role") == "admin"
+        existing_student = db.get_student_by_no(student_no) if student_no else None
+        if not is_admin and existing_student and existing_student.get("password_hash"):
+            raise HTTPException(
+                status_code=403,
+                detail="Bu öğrencinin şifresi tanımlı! Güvenlik gereği şifreli öğrenci adına nöbetçi manuel oturum açamaz; öğrenci kilit ekranından kendi şifresiyle talep göndermelidir.",
+            )
+
+        auth_method = "admin_override" if is_admin else "duty_guest"
+        eff_unlimited = bool(req.unlimited) if is_admin else False
+        eff_minutes = int(req.duration_minutes) if is_admin else min(40, max(1, int(req.duration_minutes or 40)))
+
         # Save manual entry to student list if student_no provided
         if student_no:
             saved = db.upsert_student(student_no, student_name, class_name)
@@ -255,17 +267,21 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
             student_no=student_no,
             class_name=class_name,
             operator_username=op["username"],
-            duration_minutes=req.duration_minutes,
-            unlimited=req.unlimited,
+            duration_minutes=eff_minutes,
+            unlimited=eff_unlimited,
             student_id=student_id,
             notes=req.notes,
+            auth_method=auth_method,
         )
+        log_sev = "info" if is_admin else "warning"
+        reason_tag = f" • Gerekçe: {req.notes.strip()}" if req.notes.strip() else ""
         db.add_log(
-            "session_start",
-            f"{pc_id} oturumu başlatıldı ({'Sınırsız' if req.unlimited else f'{req.duration_minutes} dk'})",
+            "session_start_manual",
+            f"{pc_id} şifresiz manuel/misafir oturum başlatıldı ({'Sınırsız' if eff_unlimited else f'{eff_minutes} dk'}, Profil Kasası kapalı){reason_tag}",
             pc_id=pc_id,
             operator_username=op["username"],
             student_name=student_name,
+            severity=log_sev,
         )
         await hub.push_session_state(pc_id)
         await hub.broadcast_pc_update(pc_id)
@@ -472,6 +488,7 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
                     db.start_session,
                     pc_id, s_name, s_no, s_cls, op["username"],
                     duration_minutes=mins, student_id=found["id"] if found else None,
+                    auth_method="password" if payload.get("password_verified") else "duty_guest",
                 )
                 await hub.push_session_state(pc_id)
             elif notif["type"] == "extend_request":
@@ -540,6 +557,24 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
         db.add_log("student_password_set", f"Öğrenci şifresi güncellendi: {student['full_name']} ({student['student_no']})", operator_username=op["username"])
         return {"student": student}
 
+    @app.post("/api/students/{student_no}/setup-code")
+    async def create_student_setup_code_endpoint(
+        student_no: str,
+        op: Dict[str, Any] = Depends(get_current_operator),
+    ):
+        res = db.create_student_setup_code(student_no, ttl_minutes=15)
+        if not res:
+            raise HTTPException(status_code=404, detail="Öğrenci bulunamadı. Önce öğrenciyi listeye ekleyin.")
+        student, code = res
+        db.add_log(
+            "student_setup_code_issued",
+            f"Tek kullanımlık şifre kurulum kodu üretildi: {student['full_name']} ({student['student_no']})",
+            operator_username=op["username"],
+            student_name=student["full_name"],
+            severity="warning",
+        )
+        return {"code": code, "setup_code": code, "expires_minutes": 15, "student": student}
+
     # ---------- Student Profile Vault (Agent-only, session-bound) ----------
     def _authorize_vault_agent(authorization: str, pc_id: str, session_id: int, allow_recently_ended: bool = False) -> Dict[str, Any]:
         bearer = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
@@ -548,6 +583,8 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
         sess = db.get_session_by_id(session_id)
         if not sess or sess["pc_id"] != pc_id:
             raise HTTPException(status_code=404, detail="Oturum bulunamadı")
+        if (sess.get("auth_method") or "password") != "password":
+            raise HTTPException(status_code=403, detail="Profil kasası yalnızca öğrenci şifresiyle doğrulanan oturumlarda açılır.")
         if sess["status"] not in ("active", "paused"):
             if not allow_recently_ended:
                 raise HTTPException(status_code=403, detail="Aktif oturum yok")
@@ -883,6 +920,35 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
                             "visible_wifis": hub.pc_wifi[pc_id]["visible_wifis"],
                             "processes": msg.get("processes", []),
                             "last_seen": now_ts,
+                        })
+
+                elif mtype == "setup_password":
+                    s_no = str(msg.get("student_no", "")).strip()
+                    code = str(msg.get("setup_code", "")).strip()
+                    new_pw = str(msg.get("new_password", "")).strip()
+                    req_id = str(msg.get("request_id") or uuid.uuid4().hex)
+                    updated, err = db.redeem_student_setup_code(s_no, code, new_pw)
+                    if not updated:
+                        await hub.send_to_agent(pc_id, {
+                            "type": "request_result",
+                            "request_id": req_id,
+                            "request_type": "setup_password",
+                            "decision": "rejected",
+                            "reason": err,
+                        })
+                    else:
+                        db.add_log(
+                            "student_password_self_set",
+                            f"{pc_id}: {updated['full_name']} ({updated['student_no']}) tek kullanımlık kodla kendi şifresini oluşturdu",
+                            pc_id=pc_id,
+                            student_name=updated["full_name"],
+                        )
+                        await hub.send_to_agent(pc_id, {
+                            "type": "request_result",
+                            "request_id": req_id,
+                            "request_type": "setup_password",
+                            "decision": "approved",
+                            "reason": "Şifreniz başarıyla oluşturuldu! Şimdi okul numaranız ve yeni şifrenizle giriş yapabilirsiniz.",
                         })
 
                 elif mtype == "session_request":

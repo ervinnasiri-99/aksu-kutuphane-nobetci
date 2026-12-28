@@ -444,6 +444,9 @@
             <select id="ms-pc-select" class="select-dark"></select>
           </div>
           <div id="ms-student-section">
+            <div id="ms-policy-note" class="notice-banner mb-12" style="font-size:12px;line-height:1.45;" title="Güvenlik Politikası: Nöbetçiler şifresi kayıtlı öğrenciler adına masa açamaz ve Profil Kasasına erişemez.">
+              <strong>Güvenlik Kuralı:</strong> Şifresi olan öğrenciler kilit ekranından kendi şifreleriyle giriş yapmalıdır. Buradan yalnızca şifresiz/yeni öğrenciler için <strong>Misafir Oturum</strong> (Profil Kasası kapalı, nöbetçi max 40 dk) açılabilir. Öğrenci şifresini unuttuysa <em>Öğrenciler → Kurulum Kodu</em> ile 6 haneli kod verin.
+            </div>
             <label class="field">
               <span>Öğrenci Ara (Listeden Otomatik Tamamla)</span>
               <input id="ms-student-search" type="text" placeholder="Okul no veya ad yazın..." autocomplete="off" />
@@ -456,6 +459,10 @@
               <label class="field"><span>Okul No</span><input id="ms-student-no" type="text" placeholder="Örn: 134" /></label>
               <label class="field"><span>Sınıf</span><input id="ms-student-class" type="text" placeholder="Örn: 9-A" /></label>
             </div>
+            <label class="field mt-8" title="Bu gerekçe güvenlik ve denetim loglarına (Audit Log) kaydedilir.">
+              <span>Gerekçe (Denetim Kaydı)</span>
+              <input id="ms-notes" type="text" placeholder="Örn: Yeni kayıt / Şifresini unuttu / Acil ödev" />
+            </label>
           </div>
 
           <div class="section-cap mt-16">HIZLI EKLE</div>

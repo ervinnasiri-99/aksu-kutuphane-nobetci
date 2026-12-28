@@ -71,6 +71,9 @@ class ElectronUIBridge:
         self._bell_schedule: Any = {}
         self._vault_used_bytes = 0
         self._vault_quota_bytes = 50 * 1024 * 1024
+        self._vault_enabled = False
+        self._auth_method = "password"
+        self._last_session_info = ""
         self._server = None
         self.port = 0
 
@@ -99,6 +102,9 @@ class ElectronUIBridge:
             "bell_schedule": self._bell_schedule,
             "vault_used_bytes": self._vault_used_bytes,
             "vault_quota_bytes": self._vault_quota_bytes,
+            "vault_enabled": self._vault_enabled,
+            "auth_method": self._auth_method,
+            "last_session_info": self._last_session_info,
         }
 
     def _broadcast(self, payload: Dict[str, Any]) -> None:
@@ -192,6 +198,35 @@ class ElectronUIBridge:
                 drive=msg.get("drive", "TÜM USB"),
                 reason=msg.get("reason", ""),
             )
+        elif cmd == "setup_password":
+            student_no = str(msg.get("student_no") or "").strip()
+            setup_code = str(msg.get("setup_code") or "").strip()
+            new_password = str(msg.get("new_password") or "").strip()
+            if not student_no or not setup_code or len(new_password) < 4:
+                self._feedback = "Okul no, 6 haneli kod ve en az 4 karakterli şifre gerekli."
+                self._broadcast(self._snapshot())
+                return
+            if not self.client:
+                self._feedback = "Demo: Şifreniz oluşturuldu. Şimdi giriş yapabilirsiniz."
+                self._broadcast({"type": "toast", "message": self._feedback})
+                self._broadcast(self._snapshot())
+                return
+            if not self.outbox:
+                self._feedback = "Sunucuya bağlanılıyor…"
+                self._broadcast(self._snapshot())
+                return
+            try:
+                self.outbox.put_nowait({
+                    "type": "setup_password",
+                    "student_no": student_no,
+                    "setup_code": setup_code,
+                    "new_password": new_password,
+                    "request_id": f"pw-{int(time.time() * 1000)}",
+                })
+                self._feedback = "Şifre oluşturuluyor…"
+            except Exception:
+                self._feedback = "Talep kuyruğu dolu."
+            self._broadcast(self._snapshot())
         elif cmd == "help_request":
             category = str(msg.get("category") or "Yardım").strip()
             detail = str(msg.get("detail") or "").strip()
@@ -295,6 +330,14 @@ class ElectronUIBridge:
             self._broadcast(self._snapshot())
             return
 
+        if kind == "request_result" and msg.get("request_type") == "setup_password":
+            approved = msg.get("decision") == "approved" or bool(msg.get("approved"))
+            text = str(msg.get("reason") or msg.get("message") or ("Şifreniz oluşturuldu." if approved else "Şifre oluşturulamadı."))
+            self._feedback = text
+            self._broadcast({"type": "toast", "message": text})
+            self._broadcast(self._snapshot())
+            return
+
         if kind == "session_state":
             if "school_announcement" in msg:
                 self._school_announcement = str(msg.get("school_announcement") or "")
@@ -306,6 +349,12 @@ class ElectronUIBridge:
                 self._vault_used_bytes = int(msg.get("vault_used_bytes") or 0)
             if msg.get("vault_quota_bytes") is not None:
                 self._vault_quota_bytes = int(msg.get("vault_quota_bytes") or (50 * 1024 * 1024))
+            self._vault_enabled = bool(msg.get("vault_enabled", False))
+            self._auth_method = str(msg.get("auth_method") or "password")
+            self._last_session_info = str(msg.get("last_session_info") or "")
+        elif kind == "session_end":
+            self._vault_enabled = False
+            self._last_session_info = ""
 
         feedback = self.session.apply(msg, time.monotonic())
         if feedback:

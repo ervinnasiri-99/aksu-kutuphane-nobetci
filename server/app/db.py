@@ -186,6 +186,8 @@ class Database:
                     class_name TEXT NOT NULL DEFAULT '',
                     password_hash TEXT,
                     password_updated_at TEXT,
+                    setup_code_hash TEXT,
+                    setup_code_expires TEXT,
                     failed_attempts INTEGER NOT NULL DEFAULT 0,
                     locked_until TEXT,
                     vault_used_bytes INTEGER NOT NULL DEFAULT 0,
@@ -232,6 +234,7 @@ class Database:
                     student_name TEXT NOT NULL,
                     class_name TEXT NOT NULL DEFAULT '',
                     operator_username TEXT NOT NULL,
+                    auth_method TEXT NOT NULL DEFAULT 'password',
                     status TEXT NOT NULL CHECK(status IN ('active', 'paused', 'expired_locked', 'ended')),
                     unlimited INTEGER NOT NULL DEFAULT 0,
                     duration_seconds INTEGER NOT NULL DEFAULT 0,
@@ -283,6 +286,16 @@ class Database:
                 );
                 """
             )
+            # Safe additive migrations for existing SQLite databases
+            for alter_sql in (
+                "ALTER TABLE sessions ADD COLUMN auth_method TEXT NOT NULL DEFAULT 'password'",
+                "ALTER TABLE students ADD COLUMN setup_code_hash TEXT",
+                "ALTER TABLE students ADD COLUMN setup_code_expires TEXT",
+            ):
+                try:
+                    conn.execute(alter_sql)
+                except Exception:
+                    pass
 
     def _seed_defaults(self) -> None:
         with self.connect() as conn:
@@ -550,13 +563,73 @@ class Database:
         now = now_iso()
         with self.connect() as conn:
             cur = conn.execute(
-                "UPDATE students SET password_hash = ?, password_updated_at = ?, failed_attempts = 0, locked_until = NULL WHERE student_no = ?",
+                "UPDATE students SET password_hash = ?, password_updated_at = ?, setup_code_hash = NULL, setup_code_expires = NULL, failed_attempts = 0, locked_until = NULL WHERE student_no = ?",
                 (hash_password(pw), now, student_no.strip()),
             )
             if cur.rowcount == 0:
                 return None
             row = conn.execute("SELECT * FROM students WHERE student_no = ?", (student_no.strip(),)).fetchone()
             return self._public_student(row)
+
+    def create_student_setup_code(self, student_no: str, ttl_minutes: int = 15) -> Optional[tuple[Dict[str, Any], str]]:
+        import secrets
+        s_no = (student_no or "").strip()
+        student = self.get_student_by_no(s_no)
+        if not student:
+            return None
+        code = str(secrets.randbelow(900000) + 100000)
+        expires = (datetime.now().astimezone() + timedelta(minutes=ttl_minutes)).isoformat(timespec="seconds")
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE students SET setup_code_hash = ?, setup_code_expires = ?, failed_attempts = 0, locked_until = NULL WHERE student_no = ?",
+                (hash_password(code), expires, s_no),
+            )
+            row = conn.execute("SELECT * FROM students WHERE student_no = ?", (s_no,)).fetchone()
+            return self._public_student(row), code
+
+    def redeem_student_setup_code(self, student_no: str, code: str, new_password: str) -> tuple[Optional[Dict[str, Any]], str]:
+        s_no = (student_no or "").strip()
+        c = (code or "").strip()
+        pw = (new_password or "").strip()
+        if not s_no or not c or len(pw) < 4:
+            return None, "Okul no, 6 haneli kurulum kodu ve en az 4 karakterli yeni şifre gereklidir."
+        student = self.get_student_by_no(s_no)
+        if not student:
+            return None, "Okul numarası sistemde kayıtlı değil."
+        stored_hash = student.get("setup_code_hash")
+        expires = student.get("setup_code_expires")
+        if not stored_hash or not expires:
+            return None, "Bu okul numarası için aktif kurulum kodu yok. Nöbetçiden yeni kod isteyin."
+        now_dt = datetime.now().astimezone()
+        try:
+            exp_dt = expires if isinstance(expires, datetime) else datetime.fromisoformat(str(expires))
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=now_dt.tzinfo)
+            if exp_dt < now_dt:
+                return None, "Kurulum kodunun 15 dakikalık süresi dolmuş. Nöbetçiden yeni kod isteyin."
+        except ValueError:
+            return None, "Geçersiz kurulum kodu süresi."
+        if not verify_password(c, stored_hash):
+            return None, "Kurulum kodu hatalı."
+        updated = self.set_student_password(s_no, pw)
+        return updated, ""
+
+    def get_last_ended_session_for_student(self, student_no: str, exclude_session_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        s_no = (student_no or "").strip()
+        if not s_no:
+            return None
+        with self.connect() as conn:
+            if exclude_session_id is not None:
+                row = conn.execute(
+                    "SELECT pc_id, started_at, auth_method FROM sessions WHERE student_no = ? AND id != ? ORDER BY id DESC LIMIT 1",
+                    (s_no, exclude_session_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT pc_id, started_at, auth_method FROM sessions WHERE student_no = ? ORDER BY id DESC LIMIT 1",
+                    (s_no,),
+                ).fetchone()
+            return dict(row) if row else None
 
     def verify_student_credentials(self, student_no: str, password: str) -> tuple[Optional[Dict[str, Any]], str]:
         s_no = (student_no or "").strip()
@@ -914,6 +987,7 @@ class Database:
         unlimited: bool = False,
         student_id: Optional[int] = None,
         notes: str = "",
+        auth_method: str = "password",
     ) -> Dict[str, Any]:
         now_dt = datetime.now().astimezone()
         now = now_dt.isoformat(timespec="seconds")
@@ -934,9 +1008,9 @@ class Database:
                 """
                 INSERT INTO sessions (
                     pc_id, student_id, student_no, student_name, class_name,
-                    operator_username, status, unlimited, duration_seconds,
+                    operator_username, auth_method, status, unlimited, duration_seconds,
                     remaining_seconds, started_at, ends_at, notes
-                ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     pc_id,
@@ -945,6 +1019,7 @@ class Database:
                     student_name.strip(),
                     class_name.strip().upper(),
                     operator_username,
+                    auth_method,
                     int(unlimited),
                     duration_sec,
                     duration_sec,

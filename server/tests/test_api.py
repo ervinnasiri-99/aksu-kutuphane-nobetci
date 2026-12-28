@@ -227,3 +227,100 @@ def test_tamper_evidence_and_help_request(client: TestClient):
         assert by_type["tamper_alert"]["payload"].get("evidence_b64") == "/9j/4AAQSkZJRgABAQAAAQABAAD/"
         assert "help_request" in by_type
         assert "Klavye/Fare" in by_type["help_request"]["title"]
+
+
+def test_duty_guest_isolation_and_setup_code_flow(client: TestClient):
+    admin_hdr = _login(client, "ogretmen", "aksu2026")
+    duty_hdr = _login(client, "nobetci", "nobetci2026")
+
+    # 1. Create a passworded student and a passwordless student
+    r1 = client.post(
+        "/api/students",
+        headers=admin_hdr,
+        json={"student_no": "901", "full_name": "Şifreli Öğrenci", "class_name": "10-A", "password": "secret123"},
+    )
+    assert r1.status_code == 200
+    r2 = client.post(
+        "/api/students",
+        headers=admin_hdr,
+        json={"student_no": "902", "full_name": "Yeni Öğrenci", "class_name": "9-B"},
+    )
+    assert r2.status_code == 200
+
+    # 2. Duty MUST be blocked (403) from manually starting a session for passworded student 901
+    blocked = client.post(
+        "/api/pcs/PC-07/session/start",
+        headers=duty_hdr,
+        json={"student_no": "901", "student_name": "Şifreli Öğrenci", "class_name": "10-A", "duration_minutes": 40},
+    )
+    assert blocked.status_code == 403
+
+    # 3. Duty CAN start a guest session for passwordless student 902, capped at 40m & non-unlimited
+    guest = client.post(
+        "/api/pcs/PC-07/session/start",
+        headers=duty_hdr,
+        json={
+            "student_no": "902",
+            "student_name": "Yeni Öğrenci",
+            "class_name": "9-B",
+            "duration_minutes": 120,
+            "unlimited": True,
+            "notes": "Yeni kayıt hazırlık sınıfı",
+        },
+    )
+    assert guest.status_code == 200
+    sess = guest.json()["session"]
+    assert sess["auth_method"] == "duty_guest"
+    assert not sess["unlimited"]
+    assert sess["remaining_seconds"] == 40 * 60
+
+    # 4. Profile Vault MUST reject manifest/download (403) for duty_guest session
+    vault_resp = client.get(
+        f"/api/vault/manifest?pc_id=PC-07&session_id={sess['id']}",
+        headers={"Authorization": f"Bearer {AGENT_SECRET}"},
+    )
+    assert vault_resp.status_code == 403
+
+    # End guest session so student 902 has a previous ended session
+    client.post("/api/pcs/PC-07/session/end", headers=duty_hdr, json={"close_apps": True})
+
+    # 5. Duty issues a 6-digit one-time setup code for student 902
+    code_resp = client.post("/api/students/902/setup-code", headers=duty_hdr)
+    assert code_resp.status_code == 200
+    code = code_resp.json()["setup_code"]
+    assert len(code) == 6 and code.isdigit()
+
+    # 6. Student redeems the code via Lock Screen WebSocket (setup_password)
+    with client.websocket_connect(f"/ws/agent/PC-07?token={AGENT_SECRET}") as ws:
+        ws.receive_json()  # initial session_state
+        ws.send_json({
+            "type": "setup_password",
+            "student_no": "902",
+            "setup_code": code,
+            "new_password": "benimsifrem",
+            "request_id": "pw-1",
+        })
+        res1 = ws.receive_json()
+        assert res1["type"] == "request_result"
+        assert res1["request_type"] == "setup_password"
+        assert res1["decision"] == "approved"
+
+        # Reusing the same one-time code must fail
+        ws.send_json({
+            "type": "setup_password",
+            "student_no": "902",
+            "setup_code": code,
+            "new_password": "baskasifre",
+            "request_id": "pw-2",
+        })
+        res2 = ws.receive_json()
+        assert res2["decision"] == "rejected"
+
+        # Now student 902 has a password, so duty manual start is blocked too
+        blocked_after = client.post(
+            "/api/pcs/PC-07/session/start",
+            headers=duty_hdr,
+            json={"student_no": "902", "student_name": "Yeni Öğrenci", "class_name": "9-B", "duration_minutes": 40},
+        )
+        assert blocked_after.status_code == 403
+
