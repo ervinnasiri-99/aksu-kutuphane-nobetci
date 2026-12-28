@@ -9,6 +9,7 @@ import {
   GlassCard,
   GlassTabs,
 } from "@/components/liquid-glass";
+import { toast } from "@/components/liquid-glass/glass-toast";
 import { GlassInput } from "@/components/liquid-glass/glass-input";
 import {
   GlassPopover,
@@ -17,6 +18,29 @@ import {
 } from "@/components/liquid-glass/glass-popover";
 import { GuideVideoModal, type StudentGuideId } from "@/components/GuideVideoModal";
 import type { AgentState } from "@/types";
+
+function playSoftChime(urgent = false) {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const freqs = urgent ? [880, 660, 880] : [587.33, 783.99];
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = f;
+      gain.gain.setValueAtTime(0.08, ctx.currentTime + idx * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.14 + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + idx * 0.14);
+      osc.stop(ctx.currentTime + idx * 0.14 + 0.2);
+    });
+  } catch {
+    // ignore WebAudio restrictions
+  }
+}
 
 function fmtTimer(sec: number, unlimited: boolean): string {
   if (unlimited) return "SINIRSIZ";
@@ -50,6 +74,26 @@ export function MiniWidget({
   const [helpCat, setHelpCat] = useState("Klavye/Fare");
   const driveRef = useRef<HTMLInputElement>(null);
   const reasonRef = useRef<HTMLInputElement>(null);
+  const warnedRef = useRef<{ m5: boolean; m1: boolean }>({ m5: false, m1: false });
+
+  // Automatic gentle 5-minute and 1-minute countdown alerts for students
+  useEffect(() => {
+    if (state.unlimited) return;
+    const rem = state.remaining_seconds;
+    if (rem > 310) {
+      warnedRef.current = { m5: false, m1: false };
+      return;
+    }
+    if (rem <= 300 && rem > 60 && !warnedRef.current.m5) {
+      warnedRef.current.m5 = true;
+      playSoftChime(false);
+      toast.warning("Sürenizin bitmesine 5 dakika kaldı! Çalışmalarınızı kaydedin veya Süre İste'ye basın.");
+    } else if (rem <= 60 && rem > 0 && !warnedRef.current.m1) {
+      warnedRef.current.m1 = true;
+      playSoftChime(true);
+      toast.error("Son 1 dakika! Süreniz dolduğunda ekran kilitlenecektir.");
+    }
+  }, [state.remaining_seconds, state.unlimited]);
 
   const usedMb = ((state.vault_used_bytes || 0) / (1024 * 1024)).toFixed(1);
   const quotaMb = Math.max(1, Math.round((state.vault_quota_bytes || 50 * 1024 * 1024) / (1024 * 1024)));
@@ -90,8 +134,8 @@ export function MiniWidget({
     state.unlimited || state.remaining_seconds > 300
       ? "text-white"
       : state.remaining_seconds > 60
-      ? "text-amber-300"
-      : "text-rose-400";
+      ? "text-amber-300 animate-pulse"
+      : "text-rose-400 animate-pulse";
 
   const handleSubmit = async () => {
     const reason = (reasonRef.current?.value || "").trim();

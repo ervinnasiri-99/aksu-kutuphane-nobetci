@@ -120,7 +120,9 @@ function renderFloor() {
 
     const studentText = pc.session ? `${pc.session.student_name} ${pc.session.class_name} ${pc.session.student_no}`.toLowerCase() : "";
     if (q && !pc.pc_id.toLowerCase().includes(q) && !studentText.includes(q)) continue;
-    if (filt !== "all" && st !== filt) continue;
+    if (filt === "expiring") {
+      if (!(st === "active" && pc.session && !pc.session.unlimited && pc.session.remaining_seconds <= 600)) continue;
+    } else if (filt !== "all" && st !== filt) continue;
 
     const isSel = state.selectedPcId === pc.pc_id;
     const badgeSvg = st === "active" ? SVG.play : st === "available" ? SVG.plus : st === "paused" ? SVG.pause : st === "maintenance" ? "🔧" : SVG.wifiOff;
@@ -170,6 +172,12 @@ function renderFloor() {
       renderFloor();
       renderDrawer();
     });
+    el.addEventListener("dblclick", () => {
+      const pcObj = state.pcs.find((p) => p.pc_id === el.dataset.pc);
+      if (pcObj && getPcStatus(pcObj) === "available") {
+        openSessionModal("start", pcObj.pc_id);
+      }
+    });
   });
 
   renderTopbar();
@@ -218,6 +226,8 @@ function renderDrawer() {
     maintBtn.textContent = pc.maintenance ? "Bakımda (Çıkar)" : "Kullanıma Hazır";
   }
 
+  const hasSess = Boolean(sess);
+  $("#drawer-quick-extend")?.classList.toggle("hidden", !hasSess || Boolean(sess?.unlimited));
   $("#drawer-heartbeat-text").textContent = pc.online
     ? `Çevrimiçi • CPU %${Math.round(pc.cpu_pct)} • RAM %${Math.round(pc.ram_pct)}`
     : "Bağlantı yok (Çevrimdışı)";
@@ -714,6 +724,7 @@ async function boot() {
     $("#login-overlay").classList.add("hidden");
     $("#app-shell").classList.remove("hidden");
     await refreshFloor();
+    refreshWaitlistBadge();
     connectWS();
     // Daily mandatory training check for duty operators
     try {
@@ -792,13 +803,31 @@ $("#btn-open-handover")?.addEventListener("click", async () => {
   $("#mp-confirm").textContent = "Kaydet ve Teslim Et";
 });
 
+async function refreshWaitlistBadge() {
+  try {
+    const res = await api("/api/waitlist");
+    const cnt = (res.waitlist || []).length;
+    const b = $("#waitlist-badge");
+    if (b) {
+      b.textContent = cnt;
+      b.classList.toggle("hidden", cnt === 0);
+    }
+  } catch {}
+}
+
 async function openWaitlistModal() {
   const res = await api("/api/waitlist");
-  const rows = (res.waitlist || []).length
-    ? res.waitlist.map((w, idx) => `
+  const list = res.waitlist || [];
+  const b = $("#waitlist-badge");
+  if (b) { b.textContent = list.length; b.classList.toggle("hidden", list.length === 0); }
+  const rows = list.length
+    ? list.map((w, idx) => `
         <div class="proc-item">
           <span><strong>#${idx + 1} ${esc(w.student_name)}</strong> <small class="muted">${esc(w.class_name || "-")} • ${esc(w.student_no || "-")} • ${w.requested_minutes} dk</small></span>
-          <button type="button" class="btn btn-danger-outline btn-sm" data-del-wl="${w.id}">Çıkar</button>
+          <div class="row-gap">
+            <button type="button" class="btn btn-cyan btn-sm" data-seat-wl="${w.id}" data-wl-name="${esc(w.student_name)}" data-wl-no="${esc(w.student_no || '')}" data-wl-cls="${esc(w.class_name || '')}">Oturt →</button>
+            <button type="button" class="btn btn-danger-outline btn-sm" data-del-wl="${w.id}">Çıkar</button>
+          </div>
         </div>`).join("")
     : `<div class="muted" style="font-size:12px;">Sırada bekleyen öğrenci yok.</div>`;
 
@@ -820,9 +849,22 @@ async function openWaitlistModal() {
         body: { student_name: name, student_no: $("#wl-no").value.trim(), class_name: $("#wl-cls").value.trim(), requested_minutes: 40 },
       });
       toast(`${name} sıraya eklendi`);
+      refreshWaitlistBadge();
     }
   );
   $("#mp-confirm").textContent = "Sıraya Ekle";
+  $$("[data-seat-wl]").forEach((btn) => btn.addEventListener("click", async () => {
+    const freePc = state.pcs.find((p) => getPcStatus(p) === "available");
+    if (!freePc) { toast("Şu anda boş bilgisayar yok", true); return; }
+    await api(`/api/waitlist/${btn.dataset.seatWl}`, { method: "DELETE" }).catch(() => {});
+    refreshWaitlistBadge();
+    $("#modal-prompt").classList.add("hidden");
+    openSessionModal("start", freePc.pc_id);
+    $("#ms-student-name").value = btn.dataset.wlName || "";
+    $("#ms-student-no").value = btn.dataset.wlNo || "";
+    $("#ms-student-class").value = btn.dataset.wlCls || "";
+    toast(`${btn.dataset.wlName} için ${freePc.pc_id} hazırlandı`);
+  }));
   $$("[data-del-wl]").forEach((btn) => btn.addEventListener("click", async () => {
     await api(`/api/waitlist/${btn.dataset.delWl}`, { method: "DELETE" });
     toast("Sıradan çıkarıldı");
@@ -830,6 +872,37 @@ async function openWaitlistModal() {
   }));
 }
 $("#btn-open-waitlist")?.addEventListener("click", openWaitlistModal);
+
+// 1-Click Quick Extend Chips in Drawer
+$$("[data-quick-ext]").forEach((btn) => btn.addEventListener("click", async () => {
+  if (!state.selectedPcId) return;
+  const mins = parseInt(btn.dataset.quickExt, 10) || 10;
+  try {
+    await api(`/api/pcs/${state.selectedPcId}/session/extend`, { method: "POST", body: { add_minutes: mins } });
+    toast(`${state.selectedPcId} oturumuna +${mins} dk eklendi`);
+    await refreshFloor();
+  } catch (err) { toast(err.message, true); }
+}));
+
+// Global Keyboard Shortcuts (/ search, N new session, B notifications, W waitlist, H handover, Esc close)
+document.addEventListener("keydown", (e) => {
+  if (!state.operator) return;
+  const tag = (e.target?.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "textarea" || tag === "select") {
+    if (e.key === "Escape") e.target.blur();
+    return;
+  }
+  if (e.key === "/") { e.preventDefault(); $("#floor-search")?.focus(); }
+  else if (e.key.toLowerCase() === "n") { openSessionModal("start"); }
+  else if (e.key.toLowerCase() === "b") { openNotificationsModal(); }
+  else if (e.key.toLowerCase() === "w") { openWaitlistModal(); }
+  else if (e.key.toLowerCase() === "h") { $("#btn-open-handover")?.click(); }
+  else if (e.key === "Escape") {
+    $$(".modal-backdrop:not(#modal-guide)").forEach((m) => m.classList.add("hidden"));
+    state.selectedPcId = null;
+    renderFloor();
+  }
+});
 
 // Dropdown toggles
 $("#btn-bulk-menu").addEventListener("click", (e) => { e.stopPropagation(); $("#bulk-menu").classList.toggle("hidden"); });
@@ -1019,10 +1092,22 @@ $$(".cmd-btn").forEach((btn) => btn.addEventListener("click", async () => {
   const pc = state.pcs.find((p) => p.pc_id === state.selectedPcId);
   if (!pc) return;
   if (cmd === "message") {
-    openPromptModal(`${pc.pc_id} — Mesaj Gönder`, `<label class="field"><span>Mesaj</span><textarea id="msg-body" rows="3" placeholder="Öğrenciye mesajınız..."></textarea></label>`, async () => {
-      await api(`/api/pcs/${pc.pc_id}/command`, { method: "POST", body: { action: "message", title: "Nöbetçi Mesajı", body: $("#msg-body").value } });
-      toast("Mesaj gönderildi");
-    });
+    const tpls = [
+      "Lütfen kütüphanede sessiz olalım.",
+      "Süreniz dolmak üzere, çalışmalarınızı kaydedin.",
+      "Lütfen nöbetçi masasına gelin.",
+      "Kütüphane 10 dakika içinde kapanacaktır.",
+    ];
+    openPromptModal(
+      `${pc.pc_id} — Mesaj Gönder`,
+      `<div class="msg-templates">${tpls.map((t) => `<button type="button" class="msg-tpl-btn" data-tpl="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+       <label class="field"><span>Mesaj</span><textarea id="msg-body" rows="3" placeholder="Öğrenciye mesajınız..."></textarea></label>`,
+      async () => {
+        await api(`/api/pcs/${pc.pc_id}/command`, { method: "POST", body: { action: "message", title: "Nöbetçi Mesajı", body: $("#msg-body").value } });
+        toast("Mesaj gönderildi");
+      }
+    );
+    $$("[data-tpl]").forEach((b) => b.addEventListener("click", () => { $("#msg-body").value = b.dataset.tpl; }));
     return;
   }
   if (cmd === "screen_watch_start" || cmd === "remote_control_start" || cmd === "processes") {
@@ -1258,10 +1343,22 @@ $("#btn-duty-quick-login").addEventListener("click", async () => {
 });
 
 $("#btn-broadcast").addEventListener("click", () => {
-  openPromptModal("Tüm Bilgisayarlara Duyuru", `<label class="field"><span>Duyuru Metni</span><textarea id="bc-body" rows="3" placeholder="Örn: Kütüphane 5 dakika sonra kapanacaktır."></textarea></label>`, async () => {
-    await api("/api/pcs/bulk", { method: "POST", body: { action: "broadcast_message", title: "Kütüphane Duyurusu", body: $("#bc-body").value, level: "warning" } });
-    toast("Toplu duyuru tüm PC'lere gönderildi");
-  });
+  const tpls = [
+    "Kütüphane 10 dakika içinde kapanacaktır. Lütfen çalışmalarınızı kaydedin.",
+    "Lütfen kütüphane sessizliğine özen gösterelim.",
+    "Ders zili çaldı — oturumlar 5 dakika içinde kilitlenecektir.",
+    "Çıkarken kulaklık ve sandalyelerinizi düzenli bırakın.",
+  ];
+  openPromptModal(
+    "Tüm Bilgisayarlara Duyuru",
+    `<div class="msg-templates">${tpls.map((t) => `<button type="button" class="msg-tpl-btn" data-bc-tpl="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+     <label class="field"><span>Duyuru Metni</span><textarea id="bc-body" rows="3" placeholder="Örn: Kütüphane 5 dakika sonra kapanacaktır."></textarea></label>`,
+    async () => {
+      await api("/api/pcs/bulk", { method: "POST", body: { action: "broadcast_message", title: "Kütüphane Duyurusu", body: $("#bc-body").value, level: "warning" } });
+      toast("Toplu duyuru tüm PC'lere gönderildi");
+    }
+  );
+  $$("[data-bc-tpl]").forEach((b) => b.addEventListener("click", () => { $("#bc-body").value = b.dataset.bcTpl; }));
 });
 $("#btn-bulk-wol").addEventListener("click", async () => { await api("/api/pcs/bulk", { method: "POST", body: { action: "wol_all" } }); toast("Tüm PC'lere Wake-on-LAN paketi gönderildi"); });
 $("#btn-bulk-cleanup").addEventListener("click", async () => { await api("/api/pcs/bulk", { method: "POST", body: { action: "cleanup_all" } }); toast("Tüm PC'lere gün sonu temizliği komutu gönderildi"); });

@@ -82,8 +82,9 @@
             <span class="live-status-row"><i class="dot-live"></i><span id="ws-status-text" class="text-green">Çevrimiçi</span></span>
             <strong id="top-clock" class="metric-val">00:00</strong>
           </div>
-          <button id="btn-open-waitlist" class="btn-training-pill" title="Salon doluyken bekleyen öğrenci sırası (Waitlist)">
+          <button id="btn-open-waitlist" class="btn-training-pill" style="position:relative;" title="Salon doluyken bekleyen öğrenci sırası (Kısayol: W)">
             <span>⏳ Sıra</span>
+            <span id="waitlist-badge" class="badge-dot hidden" style="position:static;margin-left:2px;">0</span>
           </button>
           <button id="btn-open-handover" class="btn-training-pill" title="Günlük Nöbetçi Devir-Teslim ve Kapanış Kontrol Listesi">
             <span>📋 Devir-Teslim</span>
@@ -151,6 +152,8 @@
                       <option value="active">Durum: Aktif</option>
                       <option value="available">Durum: Boş</option>
                       <option value="paused">Durum: Duraklatıldı</option>
+                      <option value="expiring">Durum: Süresi Azalan (&lt;10 dk)</option>
+                      <option value="maintenance">Durum: Bakımda</option>
                       <option value="offline">Durum: Bağlantı Yok</option>
                     </select>
                   </div>
@@ -269,6 +272,12 @@
                   <svg class="ico-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
                   <span>Süre Ekle</span>
                 </button>
+              </div>
+
+              <div class="quick-extend-row" id="drawer-quick-extend" title="Tek tıkla hızlı süre ekle">
+                <button type="button" class="quick-chip" data-quick-ext="10">+10 dk</button>
+                <button type="button" class="quick-chip" data-quick-ext="20">+20 dk</button>
+                <button type="button" class="quick-chip" data-quick-ext="40">+40 dk</button>
               </div>
 
               <button id="btn-drawer-start" class="btn btn-cyan btn-full hidden">+ Oturum Başlat</button>
