@@ -287,6 +287,7 @@
   const $ = (sel) => document.querySelector(sel);
 
   let voiceAudio = null;
+  let voiceDone = true;
   let audioDurations = {};
   let dailyTimings = null;
 
@@ -315,8 +316,11 @@
   }
 
   function stopSpeech() {
+    voiceDone = true;
     if (voiceAudio) {
       try {
+        voiceAudio.onended = null;
+        voiceAudio.onerror = null;
         voiceAudio.pause();
         voiceAudio.currentTime = 0;
       } catch {}
@@ -339,13 +343,18 @@
     if (!state.ttsEnabled || !state.playing) return;
     const url = currentAudioUrl();
     if (!url) return;
+    voiceDone = false;
     try {
       const a = new Audio(url);
       a.volume = 1.0;
       a.playbackRate = state.speed === 1.5 ? 1.25 : 1.0;
+      a.onended = () => { voiceDone = true; };
+      a.onerror = () => { voiceDone = true; };
       voiceAudio = a;
-      a.play().catch(() => {});
-    } catch {}
+      a.play().catch(() => { voiceDone = true; });
+    } catch {
+      voiceDone = true;
+    }
   }
 
   function ensureModalDOM() {
@@ -644,9 +653,8 @@
         const pct = Math.min(100, ((before + Math.min(state.elapsedInStep, stepDur)) / totalDur) * 100);
         $("#gp-progress-fill").style.width = `${pct}%`;
 
-        // Never advance while neural voiceover is still speaking!
-        const audioStillSpeaking =
-          state.ttsEnabled && voiceAudio && !voiceAudio.ended && !voiceAudio.paused;
+        // Never advance while neural voiceover is still speaking or loading!
+        const audioStillSpeaking = state.ttsEnabled && !voiceDone;
 
         if (state.elapsedInStep >= stepDur && !audioStillSpeaking) {
           if (state.stepIdx < state.steps.length - 1) {

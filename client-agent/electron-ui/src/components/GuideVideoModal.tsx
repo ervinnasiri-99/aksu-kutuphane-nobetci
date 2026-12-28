@@ -22,7 +22,7 @@ const STUDENT_GUIDES: Record<
     badge: "Öğrenci Rehberi",
     steps: [
       {
-        duration: 4.5,
+        duration: 6.9,
         img: "./assets/guides/lockscreen.png",
         cursor: { x: 13, y: 92 },
         zoom: { scale: 1.45, ox: 18, oy: 92 },
@@ -31,7 +31,7 @@ const STUDENT_GUIDES: Record<
           "1. Sol alttaki 'Oturum İste' çubuğuna Okul Numaranızı ve Kütüphane Şifrenizi yazın.",
       },
       {
-        duration: 4.5,
+        duration: 7.3,
         img: "./assets/guides/lockscreen.png",
         cursor: { x: 26, y: 92 },
         zoom: { scale: 1.5, ox: 26, oy: 92 },
@@ -40,7 +40,7 @@ const STUDENT_GUIDES: Record<
           "2. İhtiyacınıza göre 10 dk, 40 dk veya 80 dk süresini seçip 'Başlat' butonuna basın.",
       },
       {
-        duration: 5.0,
+        duration: 10.9,
         img: "./assets/guides/lockscreen.png",
         cursor: { x: 34, y: 92 },
         zoom: { scale: 1.35, ox: 34, oy: 90 },
@@ -55,7 +55,7 @@ const STUDENT_GUIDES: Record<
     badge: "İlk Giriş / Şifre Unuttum",
     steps: [
       {
-        duration: 5.0,
+        duration: 10.0,
         img: "./assets/guides/lockscreen.png",
         cursor: { x: 43, y: 92 },
         zoom: { scale: 1.48, ox: 42, oy: 92 },
@@ -64,7 +64,7 @@ const STUDENT_GUIDES: Record<
           "1. İlk kez giriyorsanız veya şifrenizi unuttuysanız nöbetçiden 15 dakika geçerli 6 haneli tek kullanımlık kurulum kodu isteyin.",
       },
       {
-        duration: 5.0,
+        duration: 12.5,
         img: "./assets/guides/lockscreen.png",
         cursor: { x: 44, y: 74 },
         zoom: { scale: 1.35, ox: 44, oy: 78 },
@@ -79,7 +79,7 @@ const STUDENT_GUIDES: Record<
     badge: "Aktif Oturum",
     steps: [
       {
-        duration: 4.5,
+        duration: 10.5,
         img: "./assets/guides/miniwidget.png",
         cursor: { x: 24, y: 66 },
         zoom: { scale: 1.25, ox: 30, oy: 66 },
@@ -88,7 +88,7 @@ const STUDENT_GUIDES: Record<
           "1. Süreniz azaldığında 'Süre İste' butonundan +10, +40 veya +80 dk ek süre isteyebilirsiniz; uygulamalarınız kapanmaz.",
       },
       {
-        duration: 4.5,
+        duration: 9.8,
         img: "./assets/guides/miniwidget.png",
         cursor: { x: 52, y: 66 },
         zoom: { scale: 1.25, ox: 52, oy: 66 },
@@ -97,7 +97,7 @@ const STUDENT_GUIDES: Record<
           "2. Klavye/fare, internet veya ödev konusunda destek gerekirse 'Yardım' butonuyla nöbetçiye tek tıkla haber verebilirsiniz.",
       },
       {
-        duration: 5.0,
+        duration: 10.1,
         img: "./assets/guides/miniwidget.png",
         cursor: { x: 78, y: 66 },
         zoom: { scale: 1.25, ox: 76, oy: 66 },
@@ -112,7 +112,7 @@ const STUDENT_GUIDES: Record<
     badge: "Güvenlik",
     steps: [
       {
-        duration: 5.0,
+        duration: 11.2,
         img: "./assets/guides/miniwidget.png",
         cursor: { x: 78, y: 38 },
         zoom: { scale: 1.25, ox: 70, oy: 38 },
@@ -121,7 +121,7 @@ const STUDENT_GUIDES: Record<
           "1. Kendi şifrenizle giriş yaptığınızda Masaüstü ve Belgeleriniz oturum bitince Profil Kasanıza yedeklenir, başka PC'de otomatik geri gelir.",
       },
       {
-        duration: 5.0,
+        duration: 13.4,
         img: "./assets/guides/miniwidget.png",
         cursor: { x: 50, y: 42 },
         zoom: { scale: 1.22, ox: 50, oy: 42 },
@@ -134,10 +134,14 @@ const STUDENT_GUIDES: Record<
 };
 
 let studentVoiceAudio: HTMLAudioElement | null = null;
+let studentVoiceDone = true;
 
 function stopTTS() {
+  studentVoiceDone = true;
   if (studentVoiceAudio) {
     try {
+      studentVoiceAudio.onended = null;
+      studentVoiceAudio.onerror = null;
       studentVoiceAudio.pause();
       studentVoiceAudio.currentTime = 0;
     } catch {
@@ -149,12 +153,22 @@ function stopTTS() {
 
 function playStudentVoice(guideId: StudentGuideId, stepIdx: number) {
   stopTTS();
+  studentVoiceDone = false;
   try {
-    studentVoiceAudio = new Audio(`./assets/audio/${guideId}_${stepIdx}.mp3`);
-    studentVoiceAudio.volume = 1.0;
-    studentVoiceAudio.play().catch(() => {});
+    const a = new Audio(`./assets/audio/${guideId}_${stepIdx}.mp3`);
+    a.volume = 1.0;
+    a.onended = () => {
+      studentVoiceDone = true;
+    };
+    a.onerror = () => {
+      studentVoiceDone = true;
+    };
+    studentVoiceAudio = a;
+    a.play().catch(() => {
+      studentVoiceDone = true;
+    });
   } catch {
-    // ignore
+    studentVoiceDone = true;
   }
 }
 
@@ -190,16 +204,30 @@ export function GuideVideoModal({ guideId, onClose, compact = false }: GuideVide
 
   useEffect(() => {
     if (!guide || !guideId) return;
-    if (tts && playing) playStudentVoice(guideId, stepIdx);
-    else if (!tts) stopTTS();
-    else if (!playing && studentVoiceAudio) {
+    if (!tts) {
+      stopTTS();
+      return;
+    }
+    elapsedRef.current = 0;
+    if (playing) {
+      playStudentVoice(guideId, stepIdx);
+    }
+  }, [guide, guideId, stepIdx, tts]);
+
+  useEffect(() => {
+    if (!tts || !studentVoiceAudio) return;
+    if (playing) {
+      if (!studentVoiceDone) {
+        studentVoiceAudio.play().catch(() => {});
+      }
+    } else {
       try {
         studentVoiceAudio.pause();
       } catch {
         // ignore
       }
     }
-  }, [guide, guideId, stepIdx, tts, playing]);
+  }, [playing, tts]);
 
   useEffect(() => {
     if (!guide || !guideId || !playing) return;
@@ -207,8 +235,8 @@ export function GuideVideoModal({ guideId, onClose, compact = false }: GuideVide
     let last = performance.now();
     const stepDur = (idx: number) => {
       const clip = durations[`${guideId}_${idx}`] || 0;
-      const base = guide.steps[idx]?.duration || 6;
-      return clip > 0 ? Math.max(base, clip + 1.4) : Math.max(base, 7.5);
+      const base = guide.steps[idx]?.duration || 8;
+      return clip > 0 ? Math.max(base, clip + 1.4) : base;
     };
     const total = guide.steps.reduce((acc, _, i) => acc + stepDur(i), 0);
 
@@ -220,8 +248,7 @@ export function GuideVideoModal({ guideId, onClose, compact = false }: GuideVide
       const before = guide.steps.slice(0, stepIdx).reduce((acc, _, i) => acc + stepDur(i), 0);
       setProgress(Math.min(100, ((before + Math.min(elapsedRef.current, curDur)) / total) * 100));
 
-      const audioStillSpeaking =
-        tts && studentVoiceAudio && !studentVoiceAudio.ended && !studentVoiceAudio.paused;
+      const audioStillSpeaking = tts && !studentVoiceDone;
 
       if (elapsedRef.current >= curDur && !audioStillSpeaking) {
         elapsedRef.current = 0;
