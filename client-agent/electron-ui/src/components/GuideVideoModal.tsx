@@ -133,22 +133,26 @@ const STUDENT_GUIDES: Record<
   },
 };
 
+let studentVoiceAudio: HTMLAudioElement | null = null;
+
 function stopTTS() {
-  try {
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-  } catch {
-    // ignore
+  if (studentVoiceAudio) {
+    try {
+      studentVoiceAudio.pause();
+      studentVoiceAudio.currentTime = 0;
+    } catch {
+      // ignore
+    }
+    studentVoiceAudio = null;
   }
 }
 
-function speakTR(text: string) {
+function playStudentVoice(guideId: StudentGuideId, stepIdx: number) {
   stopTTS();
-  if (!text || !("speechSynthesis" in window)) return;
   try {
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = "tr-TR";
-    u.rate = 1.04;
-    window.speechSynthesis.speak(u);
+    studentVoiceAudio = new Audio(`./assets/audio/${guideId}_${stepIdx}.mp3`);
+    studentVoiceAudio.volume = 1.0;
+    studentVoiceAudio.play().catch(() => {});
   } catch {
     // ignore
   }
@@ -177,11 +181,10 @@ export function GuideVideoModal({ guideId, onClose, compact = false }: GuideVide
   }, [guideId]);
 
   useEffect(() => {
-    if (!guide) return;
-    const step = guide.steps[stepIdx];
-    if (tts && step) speakTR(step.subtitle);
+    if (!guide || !guideId) return;
+    if (tts) playStudentVoice(guideId, stepIdx);
     else stopTTS();
-  }, [guide, stepIdx, tts]);
+  }, [guide, guideId, stepIdx, tts]);
 
   useEffect(() => {
     if (!guide || !playing) return;

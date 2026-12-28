@@ -286,20 +286,38 @@
 
   const $ = (sel) => document.querySelector(sel);
 
+  let voiceAudio = null;
+
   function stopSpeech() {
-    try {
-      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-    } catch {}
+    if (voiceAudio) {
+      try {
+        voiceAudio.pause();
+        voiceAudio.currentTime = 0;
+      } catch {}
+      voiceAudio = null;
+    }
   }
 
-  function speak(text) {
+  function currentAudioUrl() {
+    if (state.mode === "daily") {
+      return `/static/assets/audio/daily_${state.stepIdx}.mp3`;
+    }
+    if (state.guideId) {
+      return `/static/assets/audio/${state.guideId}_${state.stepIdx}.mp3`;
+    }
+    return "";
+  }
+
+  function speak() {
     stopSpeech();
-    if (!state.ttsEnabled || !text || !("speechSynthesis" in window)) return;
+    if (!state.ttsEnabled) return;
+    const url = currentAudioUrl();
+    if (!url) return;
     try {
-      const utt = new SpeechSynthesisUtterance(text);
-      utt.lang = "tr-TR";
-      utt.rate = state.speed === 1.5 ? 1.25 : 1.04;
-      window.speechSynthesis.speak(utt);
+      voiceAudio = new Audio(url);
+      voiceAudio.volume = 1.0;
+      voiceAudio.playbackRate = state.speed === 1.5 ? 1.25 : 1.0;
+      voiceAudio.play().catch(() => {});
     } catch {}
   }
 
@@ -422,8 +440,7 @@
       $("#gp-tts-btn").classList.toggle("btn-dark", !state.ttsEnabled);
       syncVideoAudio();
       if (state.ttsEnabled && state.started) {
-        const cur = state.steps[state.stepIdx];
-        if (cur) speak(cur.subtitle);
+        speak();
       } else {
         stopSpeech();
       }
@@ -443,6 +460,7 @@
       $("#gp-speed-btn").textContent = `${state.speed}x`;
       const vid = $("#gp-video");
       if (vid) vid.playbackRate = state.speed;
+      if (voiceAudio) voiceAudio.playbackRate = state.speed === 1.5 ? 1.25 : 1.0;
     });
     $("#gp-complete-btn").addEventListener("click", async () => {
       const btn = $("#gp-complete-btn");
@@ -520,7 +538,7 @@
       applyMotionScene(step);
     }
     renderChapters();
-    if (shouldSpeak) speak(step.subtitle);
+    if (shouldSpeak) speak();
     if (state.watchedChapters.size >= state.steps.length && state.stepIdx === state.steps.length - 1) {
       // Allow unlocking once the final chapter finishes or is reached on non-mandatory
       if (!state.mandatory) markCompleted();
