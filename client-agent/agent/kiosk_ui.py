@@ -1,13 +1,29 @@
 """Student window. All Tk operations stay on the main thread."""
 
+import datetime
+import os
 import queue
 import time
 import tkinter as tk
+from pathlib import Path
 from tkinter import font
 
 from .anti_tamper import TamperOverlay
-from .hardening import KeyboardLocker
+from .hardening import (
+    KeyboardLocker,
+    enforce_kiosk_topmost,
+    set_taskbar_visible,
+    verify_emergency_pin,
+    write_clean_exit_flag,
+)
 from .session import DURATIONS, REQUEST_NAMES, Session, clean
+
+_TR_DAYS = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
+_TR_MONTHS = (
+    "", "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+    "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık",
+)
+_LOGO_PATH = Path(__file__).resolve().parent / "aksu-logo.png"
 
 BG, CARD, FIELD = "#0b0e11", "#151c23", "#212d37"
 INK, MUTED, CYAN, AMBER = "#f1f7fa", "#a6b9c7", "#27cee7", "#ffcb79"
@@ -44,7 +60,7 @@ def button(parent, text, command, primary=False):
     )
 
 
-def entry(parent, caption, value=""):
+def entry(parent, caption, value="", show=""):
     label(parent, caption, 10, MUTED).pack(anchor="w", pady=(10, 4))
     field = tk.Entry(
         parent,
@@ -54,6 +70,7 @@ def entry(parent, caption, value=""):
         relief="flat",
         font=("Segoe UI", 13),
         width=16,
+        show=show,
         highlightthickness=1,
         highlightbackground=FIELD,
         highlightcolor=CYAN,
@@ -75,13 +92,138 @@ class Window:
         self.feedback = tk.StringVar(root)
         self.timer = tk.StringVar(root)
         self.usb_timer = tk.StringVar(root)
+        self.wall_clock = tk.StringVar(root)
+        self.wall_date = tk.StringVar(root)
         self.countdown = None
         self.notice = None
+        self._logo_img = self._load_logo(92)
+        self._logo_sm = self._load_logo(34)
+        self._pin_dialog = None
+        self._locker = None
         root.title(f"Aksu Kütüphane  •  {pc}")
         root.configure(bg=BG)
-        root.bind("<Escape>", lambda _: root.destroy())
+        if not self.client:
+            root.bind("<Escape>", lambda _: root.destroy())
+        else:
+            root.protocol("WM_DELETE_WINDOW", self.open_admin_pin)
+            root.bind("<Control-Shift-Alt-F12>", lambda _: self.open_admin_pin())
+            self._locker = KeyboardLocker(
+                on_emergency_shortcut=lambda: root.after(0, self.open_admin_pin)
+            )
+            self._locker.set_locked(True)
+        self._update_wall_clock()
         self.render()
         self.poll()
+
+    def _load_logo(self, size):
+        if not _LOGO_PATH.exists():
+            return None
+        try:
+            from PIL import Image, ImageTk
+
+            img = Image.open(_LOGO_PATH).convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+            return ImageTk.PhotoImage(img, master=self.root)
+        except Exception:
+            try:
+                return tk.PhotoImage(file=str(_LOGO_PATH), master=self.root)
+            except Exception:
+                return None
+
+    def _update_wall_clock(self):
+        now = datetime.datetime.now()
+        t_str = now.strftime("%H:%M")
+        d_str = f"{_TR_DAYS[now.weekday()]}, {now.day} {_TR_MONTHS[now.month]} {now.year}"
+        if self.wall_clock.get() != t_str:
+            self.wall_clock.set(t_str)
+        if self.wall_date.get() != d_str:
+            self.wall_date.set(d_str)
+
+    def open_admin_pin(self):
+        if not self.client:
+            self.root.destroy()
+            return
+        if self._pin_dialog and self._pin_dialog.winfo_exists():
+            self._pin_dialog.lift()
+            return
+        win = tk.Toplevel(self.root, bg=CARD, padx=24, pady=20)
+        win.title("Yönetici Çıkışı")
+        win.attributes("-topmost", True)
+        label(win, "ACİL YÖNETİCİ ÇIKIŞI", 11, CYAN, True).pack(anchor="w")
+        label(win, "Kilit ekranından çıkmak için yönetici PIN kodunu girin.", 10, MUTED).pack(
+            anchor="w", pady=(4, 10)
+        )
+        pin_entry = tk.Entry(
+            win,
+            show="•",
+            bg=FIELD,
+            fg=INK,
+            insertbackground=CYAN,
+            relief="flat",
+            font=("Segoe UI", 14),
+            width=18,
+            highlightthickness=1,
+            highlightbackground=FIELD,
+            highlightcolor=CYAN,
+        )
+        pin_entry.pack(fill="x", ipady=6)
+        err_var = tk.StringVar(win)
+        label(win, "", 10, "#ff8585", textvariable=err_var).pack(anchor="w", pady=(6, 0))
+
+        def _show_admin_actions():
+            for child in win.winfo_children():
+                child.destroy()
+            win.title("Yönetici Acil Menüsü")
+            label(win, "YÖNETİCİ ACİL MENÜSÜ", 13, CYAN, True).pack(anchor="w", pady=(0, 8))
+            label(win, "Yapmak istediğiniz işlemi seçin:", 10, MUTED).pack(anchor="w", pady=(0, 12))
+
+            def _exit_kiosk():
+                write_clean_exit_flag()
+                if self._locker:
+                    self._locker.stop()
+                set_taskbar_visible(True)
+                win.destroy()
+                self.root.destroy()
+
+            def _switch_admin():
+                import subprocess
+                write_clean_exit_flag()
+                if self._locker:
+                    self._locker.stop()
+                set_taskbar_visible(True)
+                subprocess.Popen(["shutdown", "/l"], creationflags=0x08000000)
+
+            def _restart_pc():
+                import subprocess
+                write_clean_exit_flag()
+                subprocess.Popen(["shutdown", "/r", "/t", "0"], creationflags=0x08000000)
+
+            def _shutdown_pc():
+                import subprocess
+                write_clean_exit_flag()
+                subprocess.Popen(["shutdown", "/s", "/t", "0"], creationflags=0x08000000)
+
+            button(win, "Masaüstüne Geç (Kiosk'tan Çık)", _exit_kiosk, True).pack(fill="x", pady=4)
+            button(win, "Yönetici Hesabına Geç (Oturumu Kapat)", _switch_admin).pack(fill="x", pady=4)
+            button(win, "Bilgisayarı Yeniden Başlat", _restart_pc).pack(fill="x", pady=4)
+            button(win, "Bilgisayarı Kapat", _shutdown_pc).pack(fill="x", pady=4)
+            button(win, "İptal", win.destroy).pack(fill="x", pady=(10, 0))
+
+        def _try_exit():
+            if verify_emergency_pin(pin_entry.get()):
+                _show_admin_actions()
+            else:
+                err_var.set("Hatalı yönetici PIN kodu.")
+                pin_entry.delete(0, "end")
+
+        row = tk.Frame(win, bg=CARD)
+        row.pack(fill="x", pady=(10, 0))
+        button(row, "İptal", win.destroy).pack(side="left")
+        button(row, "Doğrula", _try_exit, True).pack(side="right")
+        pin_entry.bind("<Return>", lambda _: _try_exit())
+        win.grab_set()
+        win.lift()
+        pin_entry.focus_force()
+        self._pin_dialog = win
 
     def render(self):
         r, s = self.root, self.session
@@ -92,19 +234,37 @@ class Window:
         if s.status == "active":
             self.widget()
             return
-        if not r.attributes("-fullscreen"):
+        if self.client:
+            r.attributes("-fullscreen", False)
+            r.overrideredirect(True)
+            r.attributes("-topmost", True)
+            sw = r.winfo_screenwidth()
+            sh = r.winfo_screenheight()
+            r.geometry(f"{sw}x{sh}+0+0")
+            r.lift()
+            r.focus_force()
+            set_taskbar_visible(False)
+            r.after(50, lambda: enforce_kiosk_topmost(r.winfo_id()))
+        elif not r.attributes("-fullscreen"):
             r.overrideredirect(False)
             r.attributes("-topmost", False)
             r.attributes("-fullscreen", True)
         header = tk.Frame(r, bg=BG)
-        header.pack(fill="x", padx=38, pady=25)
-        label(header, "✈   AKSU   /   KÜTÜPHANE", 14, CYAN, True).pack(side="left")
+        header.pack(fill="x", padx=38, pady=22)
+        brand_bar = tk.Frame(header, bg=BG)
+        brand_bar.pack(side="left")
+        if self._logo_sm:
+            tk.Label(brand_bar, image=self._logo_sm, bg=BG, bd=0).pack(side="left", padx=(0, 10))
+        label(brand_bar, "AKSU UÇAK BAKIM MTAL   /   KÜTÜPHANE", 13, CYAN, True).pack(side="left")
         status = "ÇEVRİMİÇİ" if self.outbox else "BAĞLANIYOR"
         if not self.client:
             status = "DEMO"
         elif self.denied:
             status = "ERİŞİM REDDEDİLDİ"
-        button(header, "Çıkış", r.destroy).pack(side="right", padx=(18, 0))
+        if not self.client:
+            button(header, "Çıkış", r.destroy).pack(side="right", padx=(18, 0))
+        else:
+            button(header, "Yönetici", self.open_admin_pin).pack(side="right", padx=(18, 0))
         label(header, f"●   {status}     /     {self.pc}", 11, MUTED, True).pack(
             side="right"
         )
@@ -112,12 +272,26 @@ class Window:
         panel.place(relx=0.5, rely=0.51, anchor="center")
         info = tk.Frame(panel, bg=BG)
         info.pack(side="left", padx=(0, 50))
+        hero = tk.Frame(info, bg=BG)
+        hero.pack(anchor="w", pady=(0, 18))
+        if self._logo_img:
+            tk.Label(hero, image=self._logo_img, bg=BG, bd=0).pack(side="left", padx=(0, 18))
+        clock_col = tk.Frame(hero, bg=BG)
+        clock_col.pack(side="left")
+        tk.Label(
+            clock_col,
+            textvariable=self.wall_clock,
+            font=(self.display, 44, "bold"),
+            bg=BG,
+            fg=INK,
+        ).pack(anchor="w")
+        label(clock_col, "", 11, CYAN, True, textvariable=self.wall_date).pack(anchor="w")
         label(info, "AKSU UÇAK BAKIM TEKNOLOJİLERİ MTAL", 10, CYAN, True).pack(
             anchor="w"
         )
         title = "Oturum beklemede" if s.status == "paused" else "Hoş geldiniz"
-        tk.Label(info, text=title, font=(self.display, 28, "bold"), bg=BG, fg=INK).pack(
-            anchor="w", pady=(4, 24)
+        tk.Label(info, text=title, font=(self.display, 24, "bold"), bg=BG, fg=INK).pack(
+            anchor="w", pady=(4, 18)
         )
         label(info, "Kütüphane kuralları", 12, INK, True).pack(anchor="w", pady=(0, 8))
         rules = tk.Text(
@@ -161,12 +335,14 @@ class Window:
         else:
             label(card, "Oturum iste", 18, bold=True).pack(anchor="w")
             self.number = entry(card, "Okul numarası")
+            self.password = entry(card, "Kütüphane şifresi", show="•")
             self.durations(card)
             self.submit = button(card, "Oturum iste    →", self.login, True)
             if self.client and not self.outbox:
                 self.submit.configure(state="disabled")
             self.submit.pack(fill="x", pady=(16, 6))
-            self.number.bind("<Return>", lambda _: self.login())
+            self.number.bind("<Return>", lambda _: self.password.focus_set())
+            self.password.bind("<Return>", lambda _: self.login())
             self.number.focus_set()
         self.feedback_label(card)
         label(r, "Oturum taleplerini nöbetçi onaylar.", 10, MUTED).pack(
@@ -215,6 +391,8 @@ class Window:
             r.attributes("-fullscreen", False)
             r.overrideredirect(True)
             r.attributes("-topmost", True)
+        if self.client:
+            set_taskbar_visible(True)
         box = tk.Frame(
             r,
             bg=CARD,
@@ -245,7 +423,8 @@ class Window:
         self.update_clock(time.monotonic())
         button(bar, "+" if self.mini else "−", self.toggle).pack(side="right")
         if not self.mini:
-            button(bar, "×", r.destroy).pack(side="right", padx=4)
+            if not self.client:
+                button(bar, "×", r.destroy).pack(side="right", padx=4)
             label(box, self.session.student or "Aktif oturum", 11, wraplength=270).pack(
                 anchor="w", pady=6
             )
@@ -260,14 +439,34 @@ class Window:
                     side="right"
                 )
             else:
-                button(
-                    row, "USB izni iste", lambda: self.open_form("usb_write_request")
-                ).pack(side="right")
+                usb_btn = button(
+                    row, "USB Yazma İzni İste", lambda: self.open_form("usb_write_request")
+                )
+                usb_btn.pack(side="right")
+                self._bind_tooltip(
+                    usb_btn,
+                    "USB belleklerden dosya okumak serbesttir.\n"
+                    "USB belleğe dosya kopyalamak / yazmak (Write) için\n"
+                    "nöbetçiden geçici yazma izni istemelisiniz.\n"
+                    "Varsayılan olarak tüm USB sürücüleri salt okunurdur.",
+                )
             if self.form:
                 if self.form == "extend_request":
                     self.durations(box)
                 else:
-                    self.drive = entry(box, "USB sürücüsü", "E:")
+                    from .usb_guard import list_removable_drives
+
+                    drives = list_removable_drives()
+                    default_drv = ", ".join(drives) if drives else "TÜM USB"
+                    label(
+                        box,
+                        "Tüm USB bellekler (D:, E:, F: ...) varsayılan olarak salt okunurdur. "
+                        "USB'ye dosya yazmak (Write) için geçici izin isteyin.",
+                        9,
+                        CYAN,
+                        wraplength=270,
+                    ).pack(anchor="w", pady=(8, 2))
+                    self.drive = entry(box, "USB sürücüleri (tüm USB'ler için izin)", default_drv)
                 self.reason = entry(box, "Gerekçe")
                 self.reason.focus_set()
                 button(box, "Gönder", self.send_form, True).pack(fill="x", pady=(8, 0))
@@ -288,6 +487,41 @@ class Window:
         )
         r.geometry(f"+{self.pos[0]}+{self.pos[1]}")
 
+    def _bind_tooltip(self, widget, text):
+        tip = {"win": None}
+
+        def _enter(_ev=None):
+            if tip["win"] and tip["win"].winfo_exists():
+                return
+            w = tk.Toplevel(self.root, bg="#0b1219", padx=10, pady=8)
+            w.overrideredirect(True)
+            w.attributes("-topmost", True)
+            tk.Label(
+                w,
+                text=text,
+                font=("Segoe UI", 9),
+                bg="#0b1219",
+                fg=INK,
+                justify="left",
+                highlightbackground=CYAN,
+                highlightthickness=1,
+                padx=8,
+                pady=6,
+            ).pack()
+            w.update_idletasks()
+            x = min(widget.winfo_rootx(), self.root.winfo_screenwidth() - w.winfo_reqwidth() - 12)
+            y = max(12, widget.winfo_rooty() - w.winfo_reqheight() - 8)
+            w.geometry(f"+{x}+{y}")
+            tip["win"] = w
+
+        def _leave(_ev=None):
+            if tip["win"] and tip["win"].winfo_exists():
+                tip["win"].destroy()
+            tip["win"] = None
+
+        widget.bind("<Enter>", _enter)
+        widget.bind("<Leave>", _leave)
+
     def toggle(self):
         self.mini = not self.mini
         self.form = None
@@ -299,9 +533,13 @@ class Window:
 
     def login(self):
         if self.send(
-            "session_request", student_no=self.number.get(), minutes=self.minutes.get()
+            "session_request",
+            student_no=self.number.get(),
+            password=self.password.get(),
+            minutes=self.minutes.get(),
         ):
             self.number.delete(0, "end")
+            self.password.delete(0, "end")
 
     def send_form(self):
         data = (
@@ -474,6 +712,8 @@ class Window:
                     self.feedback.set(
                         f"{REQUEST_NAMES[data]} talebi gönderildi. Nöbetçi onayı bekleniyor."
                     )
+                elif event == "vault_status":
+                    self.feedback.set(str(data))
                 else:
                     self.message(data)
         now = time.monotonic()
@@ -485,7 +725,21 @@ class Window:
             self.feedback.set("USB izni sona erdi.")
             self.render()
         if self.client:
-            self.client.locked = self.session.status != "active"
+            is_locked = self.session.status != "active"
+            self.client.locked = is_locked
+            if is_locked:
+                self._enforce_tick = getattr(self, "_enforce_tick", 0) + 1
+                if self._enforce_tick % 2 == 0:
+                    pin_open = self._pin_dialog is not None and self._pin_dialog.winfo_exists()
+                    tamper_open = getattr(self, "_tamper_overlay", None) is not None
+                    if not pin_open and not tamper_open:
+                        try:
+                            enforce_kiosk_topmost(self.root.winfo_id())
+                        except Exception:
+                            pass
+                    else:
+                        set_taskbar_visible(False)
+        self._update_wall_clock()
         self.update_clock(now)
         self.root.after(150, self.poll)
 

@@ -9,10 +9,25 @@ const state = {
   ws: null,
   modalMode: "start",
   selectedDuration: 40,
+  seenNotifIds: new Set(),
+  isDutyPc: false,
+  remoteControlOn: false,
+  voiceTalkOn: false,
+  voiceCtx: null,
+  voiceStream: null,
 };
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+function esc(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 const SVG = {
   play: `<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>`,
@@ -123,16 +138,16 @@ function renderFloor() {
           <div class="pc-sub ${st === "paused" ? "paused" : ""}">${sub}</div>
         </div>
         <div class="pc-card-foot">
-          <span class="pc-user-cell truncate">${SVG.user}<span class="truncate">${pc.session.student_name}</span></span>
-          <span class="pc-tag ${pc.usb_write_enabled ? "usb" : ""}">${pc.usb_write_enabled ? "USB" : (pc.session.class_name || "MTAL")}</span>
+          <span class="pc-user-cell truncate">${SVG.user}<span class="truncate">${esc(pc.session.student_name)}</span></span>
+          <span class="pc-tag ${pc.usb_write_enabled ? "usb" : ""}">${pc.usb_write_enabled ? "USB" : esc(pc.session.class_name || "MTAL")}</span>
         </div>
       `;
     }
 
     cards.push(`
-      <div class="pc-card ${st} ${isSel ? "selected" : ""} ${pc.tamper_active ? "tamper" : ""}" data-pc="${pc.pc_id}">
+      <div class="pc-card ${st} ${isSel ? "selected" : ""} ${pc.tamper_active ? "tamper" : ""}" data-pc="${esc(pc.pc_id)}">
         <div class="pc-card-top">
-          <span class="pc-name">${pc.pc_id}</span>
+          <span class="pc-name">${esc(pc.pc_id)}</span>
           <span class="pc-badge ${st}">${badgeSvg}</span>
         </div>
         ${bodyHtml}
@@ -188,6 +203,11 @@ function renderDrawer() {
   const usbBtn = $("#btn-toggle-usb");
   usbBtn.classList.toggle("on", Boolean(pc.usb_write_enabled));
   usbBtn.textContent = pc.usb_write_enabled ? "Yazma Açık" : "Salt Okunur";
+
+  const wifiBtn = $("#btn-view-wifis");
+  const wCount = (pc.visible_wifis || []).length;
+  wifiBtn.classList.toggle("on", Boolean(pc.wifi_ssid));
+  wifiBtn.textContent = pc.wifi_ssid ? `${pc.wifi_ssid} (${wCount})` : `Wi-Fi Yok (${wCount})`;
 
   $("#drawer-heartbeat-text").textContent = pc.online
     ? `Çevrimiçi • CPU %${Math.round(pc.cpu_pct)} • RAM %${Math.round(pc.ram_pct)}`
@@ -255,22 +275,41 @@ function openNotificationsModal() {
   if (!state.notifications.length) {
     list.innerHTML = `<div class="muted" style="text-align:center;padding:24px;">Bekleyen istek veya güvenlik alarmı yok.</div>`;
   } else {
-    list.innerHTML = state.notifications.map((n) => `
+    list.innerHTML = state.notifications.map((n) => {
+      const p = n.payload || {};
+      const isSess = n.type === "session_request";
+      const typeLabels = {
+        session_request: "OTURUM ONAYI",
+        extend_request: "SÜRE TALEBİ",
+        usb_write_request: "USB YAZMA TALEBİ",
+        wifi_request: "YETKİSİZ WI-FI / HOTSPOT",
+        tamper_alert: "GÜVENLİK ALARMI",
+      };
+      const identityBlock = isSess
+        ? `<div class="notif-identity">
+             <div class="id-name">${esc(p.student_name || n.title)}</div>
+             <div class="id-meta">Bilgisayar: <strong>${esc(n.pc_id)}</strong> • Okul No: <strong>${esc(p.student_no || "-")}</strong> • Sınıf: <strong>${esc(p.class_name || "-")}</strong> • Süre: <strong>${esc(p.requested_minutes || 40)} dk</strong></div>
+           </div>`
+        : `<strong>${esc(n.title)}</strong><div class="muted">${esc(n.detail || "")}</div>`;
+      return `
       <div class="notif-card ${n.severity === "critical" ? "critical" : ""}">
         <div class="row-between">
-          <span class="notif-tag">${n.type}</span>
-          <span class="muted">${fmtClock(n.created_at)}</span>
+          <div class="row-gap">
+            <span class="notif-tag">${esc(typeLabels[n.type] || n.type)}</span>
+            ${p.password_verified ? `<span class="notif-verified">✓ Şifre Doğrulandı</span>` : ""}
+          </div>
+          <span class="muted">${esc(fmtClock(n.created_at))}</span>
         </div>
-        <strong>${n.title}</strong>
-        <div class="muted">${n.detail || ""}</div>
+        ${identityBlock}
         <div class="notif-actions">
           ${n.type === "tamper_alert"
-            ? `<button class="btn btn-danger btn-sm" data-resolve="${n.id}" data-dec="dismissed">Alarmı Kapat</button>`
-            : `<button class="btn btn-dark btn-sm" data-resolve="${n.id}" data-dec="rejected">Reddet</button>
-               <button class="btn btn-cyan btn-sm" data-resolve="${n.id}" data-dec="approved">Onayla</button>`}
+            ? `<button class="btn btn-danger btn-sm" data-resolve="${esc(n.id)}" data-dec="dismissed">Alarmı Kapat</button>`
+            : `<button class="btn btn-dark btn-sm" data-resolve="${esc(n.id)}" data-dec="rejected">${n.type === "wifi_request" ? "Engelli Kalsın" : "Reddet"}</button>
+               <button class="btn btn-cyan btn-sm" data-resolve="${esc(n.id)}" data-dec="approved">${isSess ? "Onayla ve Oturumu Aç" : n.type === "wifi_request" ? "Bu Oturumda İzin Ver" : "Onayla"}</button>`}
         </div>
       </div>
-    `).join("");
+    `;
+    }).join("");
     list.querySelectorAll("[data-resolve]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         try {
@@ -310,8 +349,8 @@ function renderProcessesModal(pc) {
   }
   list.innerHTML = procs.map((pr) => `
     <div class="proc-item">
-      <span class="truncate"><strong>${pr.name}</strong> ${pr.title ? `— ${pr.title}` : ""}</span>
-      <button class="btn btn-danger-outline btn-sm" data-kill-pid="${pr.pid}" data-kill-name="${pr.name}">Kapat</button>
+      <span class="truncate"><strong>${esc(pr.name)}</strong> ${pr.title ? `— ${esc(pr.title)}` : ""}</span>
+      <button class="btn btn-danger-outline btn-sm" data-kill-pid="${esc(pr.pid)}" data-kill-name="${esc(pr.name)}">Kapat</button>
     </div>
   `).join("");
   list.querySelectorAll("[data-kill-pid]").forEach((b) => {
@@ -327,11 +366,54 @@ function renderProcessesModal(pc) {
   });
 }
 
-async function refreshFloor() {
+function playAlertBeep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = 880;
+    gain.gain.setValueAtTime(0.12, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.25);
+  } catch { /* ignore audio policy */ }
+}
+
+function handleIncomingNotification(notif, autoPopup = true) {
+  if (!notif || !notif.id) return;
+  const exists = state.notifications.some((n) => n.id === notif.id);
+  if (!exists) state.notifications.unshift(notif);
+  renderTopbar();
+  if (!state.seenNotifIds.has(notif.id)) {
+    state.seenNotifIds.add(notif.id);
+    toast(notif.title, notif.severity === "critical");
+    if (autoPopup && notif.status === "pending") {
+      playAlertBeep();
+      openNotificationsModal();
+    }
+  }
+}
+
+async function refreshFloor(checkNewPopups = false) {
   const [pcsRes, notifRes] = await Promise.all([api("/api/pcs"), api("/api/notifications?status=pending")]);
   state.pcs = pcsRes.pcs;
-  state.notifications = notifRes.notifications;
+  const incoming = notifRes.notifications || [];
+  let hasBrandNew = false;
+  for (const n of incoming) {
+    if (!state.seenNotifIds.has(n.id)) {
+      if (checkNewPopups) hasBrandNew = true;
+      state.seenNotifIds.add(n.id);
+    }
+  }
+  state.notifications = incoming;
   renderFloor();
+  if (hasBrandNew && incoming.length > 0) {
+    playAlertBeep();
+    openNotificationsModal();
+  }
 }
 
 async function loadAnalytics() {
@@ -346,7 +428,7 @@ async function loadAnalytics() {
     const max = Math.max(1, ...items.map((i) => i.sessions));
     el.innerHTML = items.length ? items.map((i) => `
       <div class="bar-item">
-        <div class="row-between"><span>${i[labelKey]}</span><strong>${i.sessions} oturum</strong></div>
+        <div class="row-between"><span>${esc(i[labelKey])}</span><strong>${esc(i.sessions)} oturum</strong></div>
         <div class="bar-track"><div class="bar-fill" style="width:${Math.round((i.sessions / max) * 100)}%"></div></div>
       </div>
     `).join("") : `<div class="muted">Henüz veri yok.</div>`;
@@ -356,12 +438,12 @@ async function loadAnalytics() {
 
   $("#logs-table tbody").innerHTML = logs.logs.slice(0, 60).map((l) => `
     <tr>
-      <td>${l.created_at.replace("T", " ")}</td>
-      <td class="sev-${l.severity}">${l.severity.toUpperCase()}</td>
-      <td>${l.pc_id || "-"}</td>
-      <td>${l.operator_username}</td>
-      <td>${l.student_name || "-"}</td>
-      <td>${l.message}</td>
+      <td>${esc(String(l.created_at || "").replace("T", " "))}</td>
+      <td class="sev-${esc(l.severity)}">${esc(String(l.severity || "").toUpperCase())}</td>
+      <td>${esc(l.pc_id || "-")}</td>
+      <td>${esc(l.operator_username)}</td>
+      <td>${esc(l.student_name || "-")}</td>
+      <td>${esc(l.message)}</td>
     </tr>
   `).join("");
 }
@@ -369,16 +451,35 @@ async function loadAnalytics() {
 async function loadStudents() {
   const q = $("#student-search").value || "";
   const res = await api(`/api/students?q=${encodeURIComponent(q)}&limit=200`);
-  $("#students-table tbody").innerHTML = res.students.map((s) => `
-    <tr><td>${s.student_no}</td><td>${s.full_name}</td><td>${s.class_name}</td></tr>
-  `).join("") || `<tr><td colspan="3" class="muted">Kayıtlı öğrenci yok.</td></tr>`;
+  const isAdmin = state.operator?.role === "admin";
+  $("#students-table tbody").innerHTML = res.students.map((s) => {
+    const mb = ((s.vault_used_bytes || 0) / (1024 * 1024)).toFixed(1);
+    const pwCell = s.has_password
+      ? `<span class="pill-ok">Şifre Var</span>`
+      : `<span class="pill-warn">Şifre Yok</span>`;
+    const pwBtn = isAdmin ? ` <button class="btn btn-dark btn-sm" data-set-pw="${esc(s.student_no)}" data-st-name="${esc(s.full_name)}">Ayarla</button>` : "";
+    return `<tr><td>${esc(s.student_no)}</td><td>${esc(s.full_name)}</td><td>${esc(s.class_name)}</td><td>${pwCell}${pwBtn}</td><td>${mb} / 50 MB</td></tr>`;
+  }).join("") || `<tr><td colspan="5" class="muted">Kayıtlı öğrenci yok.</td></tr>`;
+
+  $$("[data-set-pw]").forEach((b) => b.addEventListener("click", () => {
+    openPromptModal(
+      `${b.dataset.stName} (${b.dataset.setPw}) — Şifre Belirle`,
+      `<label class="field"><span>Yeni Kütüphane Şifresi (en az 4 karakter)</span><input id="st-pw-input" type="password" placeholder="En az 4 karakter..." /></label>`,
+      async () => {
+        const pw = $("#st-pw-input").value.trim();
+        await api(`/api/students/${encodeURIComponent(b.dataset.setPw)}/password`, { method: "POST", body: { password: pw } });
+        toast("Öğrenci şifresi güncellendi");
+        loadStudents();
+      }
+    );
+  }));
 
   if (state.operator?.role === "admin") {
     const ops = await api("/api/operators");
     $("#operators-table tbody").innerHTML = ops.operators.map((o) => `
       <tr>
-        <td>${o.username}</td><td>${o.full_name}</td><td>${o.role === "admin" ? "Yönetici" : "Nöbetçi"}</td>
-        <td>${o.username !== "ogretmen" ? `<button class="btn btn-danger-outline btn-sm" data-del-op="${o.id}">Sil</button>` : ""}</td>
+        <td>${esc(o.username)}</td><td>${esc(o.full_name)}</td><td>${o.role === "admin" ? "Yönetici" : "Nöbetçi"}</td>
+        <td>${o.username !== "ogretmen" ? `<button class="btn btn-danger-outline btn-sm" data-del-op="${esc(o.id)}">Sil</button>` : ""}</td>
       </tr>
     `).join("");
     $$("[data-del-op]").forEach((b) => b.addEventListener("click", async () => {
@@ -395,34 +496,64 @@ async function loadSettings() {
   $("#set-pin").value = s.emergency_pin || "2026";
   $("#set-watch-notice").value = s.screen_watch_notice_seconds || 3;
   $("#set-banned-apps").value = (s.banned_apps || []).join("\n");
+  $("#set-allowed-wifis").value = (s.allowed_wifis || ["FATIH", "f@tih", "MEB"]).join("\n");
   $("#set-rules").value = (s.library_rules || []).join("\n");
 }
 
 function connectWS() {
   if (!state.token) return;
+  if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) return;
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws/admin?token=${encodeURIComponent(state.token)}`);
   state.ws = ws;
-  ws.onopen = () => { $("#ws-status-text").textContent = "Çevrimiçi"; };
+  ws.onopen = () => { $("#ws-status-text").textContent = "Çevrimiçi (Yerel LAN)"; };
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === "floor_snapshot") {
       state.pcs = msg.pcs;
-      state.notifications = msg.notifications;
+      const incoming = msg.notifications || [];
+      let hasNew = false;
+      for (const n of incoming) {
+        if (!state.seenNotifIds.has(n.id)) {
+          state.seenNotifIds.add(n.id);
+          hasNew = true;
+        }
+      }
+      state.notifications = incoming;
       renderFloor();
+      if (hasNew && incoming.length > 0) {
+        playAlertBeep();
+        openNotificationsModal();
+      }
     } else if (msg.type === "pc_updated") {
       const idx = state.pcs.findIndex((p) => p.pc_id === msg.pc.pc_id);
       if (idx >= 0) state.pcs[idx] = msg.pc;
       else state.pcs.push(msg.pc);
       renderFloor();
       if (state.watchingPcId === msg.pc.pc_id) renderProcessesModal(msg.pc);
+    } else if (msg.type === "pc_telemetry") {
+      const pc = state.pcs.find((p) => p.pc_id === msg.pc_id);
+      if (pc) {
+        pc.online = msg.online !== false;
+        if (msg.locked !== undefined) pc.locked = msg.locked;
+        pc.cpu_pct = msg.cpu_pct;
+        pc.ram_pct = msg.ram_pct;
+        pc.wifi_ssid = msg.wifi_ssid || "";
+        pc.visible_wifis = msg.visible_wifis || [];
+        pc.processes = msg.processes || [];
+        pc.last_seen = msg.last_seen || pc.last_seen;
+        if (state.watchingPcId === pc.pc_id) renderProcessesModal(pc);
+        if (state.selectedPcId === pc.pc_id) renderDrawer();
+      }
     } else if (msg.type === "notification_new") {
-      state.notifications.unshift(msg.notification);
-      renderTopbar();
-      toast(msg.notification.title, msg.notification.severity === "critical");
+      handleIncomingNotification(msg.notification, true);
     } else if (msg.type === "notification_resolved") {
       state.notifications = state.notifications.filter((n) => n.id !== msg.notification.id);
       renderTopbar();
+      if (!$("#modal-notifs").classList.contains("hidden")) {
+        if (state.notifications.length) openNotificationsModal();
+        else $("#modal-notifs").classList.add("hidden");
+      }
     } else if (msg.type === "screen_frame" && msg.pc_id === state.watchingPcId) {
       const img = $("#screen-img");
       img.src = `data:${msg.mime || "image/jpeg"};base64,${msg.data_b64}`;
@@ -432,9 +563,17 @@ function connectWS() {
   };
   ws.onclose = () => {
     $("#ws-status-text").textContent = "Bağlanıyor...";
-    setTimeout(connectWS, 3000);
+    state.ws = null;
+    setTimeout(connectWS, 2000);
   };
 }
+
+// Safety sync only when WS is not open (otherwise WS pushes in <50ms)
+setInterval(() => {
+  if (!state.token || !state.operator) return;
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) return;
+  refreshFloor(true).catch(() => {});
+}, 4000);
 
 setInterval(() => {
   const now = new Date();
@@ -562,7 +701,7 @@ $("#ms-student-search").addEventListener("input", async (e) => {
   if (q.length < 2) { box.classList.add("hidden"); return; }
   const res = await api(`/api/students?q=${encodeURIComponent(q)}&limit=8`);
   if (!res.students.length) { box.classList.add("hidden"); return; }
-  box.innerHTML = res.students.map((s) => `<div class="auto-item" data-no="${s.student_no}" data-name="${s.full_name}" data-cls="${s.class_name}"><span>${s.full_name}</span><span class="muted">${s.class_name} • ${s.student_no}</span></div>`).join("");
+  box.innerHTML = res.students.map((s) => `<div class="auto-item" data-no="${esc(s.student_no)}" data-name="${esc(s.full_name)}" data-cls="${esc(s.class_name)}"><span>${esc(s.full_name)}</span><span class="muted">${esc(s.class_name)} • ${esc(s.student_no)}</span></div>`).join("");
   box.classList.remove("hidden");
   box.querySelectorAll(".auto-item").forEach((it) => it.addEventListener("click", () => {
     $("#ms-student-name").value = it.dataset.name;
@@ -605,10 +744,31 @@ $("#btn-drawer-pause").addEventListener("click", async () => {
   await refreshFloor();
 });
 
-$("#btn-drawer-end").addEventListener("click", async () => {
+async function endSelectedSession() {
+  if (!state.selectedPcId) return;
   await api(`/api/pcs/${state.selectedPcId}/session/end`, { method: "POST", body: { close_apps: true } });
   toast(`${state.selectedPcId} oturumu sonlandırıldı`);
   await refreshFloor();
+}
+$("#btn-drawer-end").addEventListener("click", endSelectedSession);
+$("#btn-drawer-stop").addEventListener("click", endSelectedSession);
+
+$("#btn-view-wifis").addEventListener("click", () => {
+  const pc = state.pcs.find((p) => p.pc_id === state.selectedPcId);
+  if (!pc) return;
+  const list = pc.visible_wifis || [];
+  const rows = list.length
+    ? list.map((w) => `<div class="proc-item"><span><strong>${esc(w.ssid)}</strong> <small class="muted">${esc(w.auth || "")}</small></span><span class="text-cyan">${esc(w.signal || "-")}</span></div>`).join("")
+    : `<div class="muted">Henüz Wi-Fi tarama verisi alınmadı (5 sn içinde güncellenir).</div>`;
+  openPromptModal(
+    `${pc.pc_id} — Açık Wi-Fi Ağları (Bağlı: ${pc.wifi_ssid || "Yok"})`,
+    `<div style="display:flex;flex-direction:column;gap:6px;max-height:280px;overflow-y:auto;">${rows}</div>`,
+    async () => {
+      await api(`/api/pcs/${pc.pc_id}/command`, { method: "POST", body: { action: "disconnect_wifi" } });
+      toast(`${pc.pc_id} Wi-Fi bağlantısını kes komutu gönderildi`);
+    }
+  );
+  $("#mp-confirm").textContent = "Wi-Fi Bağlantısını Kes";
 });
 
 $("#btn-drawer-move").addEventListener("click", () => {
@@ -653,15 +813,22 @@ $$(".cmd-btn").forEach((btn) => btn.addEventListener("click", async () => {
     });
     return;
   }
-  if (cmd === "screen_watch_start" || cmd === "processes") {
+  if (cmd === "screen_watch_start" || cmd === "remote_control_start" || cmd === "processes") {
     state.watchingPcId = pc.pc_id;
-    $("#screen-modal-title").textContent = `${pc.pc_id} — Canlı Ekran & Uygulamalar`;
+    $("#screen-modal-title").textContent = cmd === "processes"
+      ? `${pc.pc_id} — Açık Uygulamalar & Anlık Ekran Görüntüsü`
+      : cmd === "remote_control_start"
+        ? `${pc.pc_id} — Uzaktan Ekran Kontrolü`
+        : `${pc.pc_id} — Canlı Ekran & Uygulamalar`;
     $("#screen-img").classList.add("hidden");
     $("#screen-placeholder").classList.remove("hidden");
     renderProcessesModal(pc);
     $("#modal-screen").classList.remove("hidden");
-    if (cmd === "screen_watch_start") {
-      await api(`/api/pcs/${pc.pc_id}/command`, { method: "POST", body: { action: "screen_watch_start" } });
+    setRemoteControl(cmd === "remote_control_start");
+    if (cmd === "screen_watch_start" || cmd === "remote_control_start") {
+      api(`/api/pcs/${pc.pc_id}/command`, { method: "POST", body: { action: "screen_watch_start" } }).catch(() => {});
+    } else {
+      api(`/api/pcs/${pc.pc_id}/command`, { method: "POST", body: { action: "screen_snapshot" } }).catch(() => {});
     }
     return;
   }
@@ -670,12 +837,212 @@ $$(".cmd-btn").forEach((btn) => btn.addEventListener("click", async () => {
   await refreshFloor();
 }));
 
-$("#btn-stop-screen").addEventListener("click", async () => {
-  if (state.watchingPcId) {
-    await api(`/api/pcs/${state.watchingPcId}/command`, { method: "POST", body: { action: "screen_watch_stop" } }).catch(() => {});
-  }
+$("#btn-stop-screen").addEventListener("click", () => {
+  const pid = state.watchingPcId;
   state.watchingPcId = null;
+  stopVoiceTalk();
+  setRemoteControl(false);
+  // Instant 0ms UI close; send stop command in background
   $("#modal-screen").classList.add("hidden");
+  if (pid) {
+    api(`/api/pcs/${pid}/command`, { method: "POST", body: { action: "screen_watch_stop" } }).catch(() => {});
+  }
+});
+
+function setRemoteControl(on) {
+  state.remoteControlOn = Boolean(on && state.isDutyPc);
+  const btn = $("#btn-remote-control");
+  const img = $("#screen-img");
+  if (btn) {
+    btn.textContent = state.remoteControlOn ? "Uzaktan Kontrol: AÇIK" : "Uzaktan Kontrol: KAPALI";
+    btn.classList.toggle("btn-cyan", state.remoteControlOn);
+    btn.classList.toggle("btn-dark", !state.remoteControlOn);
+  }
+  if (img) {
+    img.style.cursor = state.remoteControlOn ? "crosshair" : "default";
+  }
+}
+
+$("#btn-remote-control").addEventListener("click", async () => {
+  if (!state.isDutyPc || !state.watchingPcId) return;
+  const next = !state.remoteControlOn;
+  setRemoteControl(next);
+  if (next) {
+    // Ensure live screen streaming is active when controlling
+    await api(`/api/pcs/${state.watchingPcId}/command`, { method: "POST", body: { action: "screen_watch_start" } }).catch(() => {});
+    toast("Uzaktan ekran kontrolü AÇILDI — ekrana tıklayıp yazabilirsiniz.");
+  } else {
+    toast("Uzaktan ekran kontrolü kapatıldı.");
+  }
+});
+
+function sendRemoteInput(payload) {
+  if (!state.remoteControlOn || !state.watchingPcId || !state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+  state.ws.send(JSON.stringify({ type: "remote_input", pc_id: state.watchingPcId, ...payload }));
+}
+
+function imgNormCoords(ev) {
+  const rect = $("#screen-img").getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const x = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+  const y = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+  return { x, y };
+}
+
+let _lastMoveTs = 0;
+const _screenImg = $("#screen-img");
+_screenImg.addEventListener("mousemove", (ev) => {
+  if (!state.remoteControlOn) return;
+  const now = performance.now();
+  if (now - _lastMoveTs < 75) return;
+  _lastMoveTs = now;
+  const pt = imgNormCoords(ev);
+  if (pt) sendRemoteInput({ kind: "move", ...pt });
+});
+_screenImg.addEventListener("click", (ev) => {
+  if (!state.remoteControlOn) return;
+  ev.preventDefault();
+  const pt = imgNormCoords(ev);
+  if (pt) sendRemoteInput({ kind: "click", button: "left", ...pt });
+});
+_screenImg.addEventListener("dblclick", (ev) => {
+  if (!state.remoteControlOn) return;
+  ev.preventDefault();
+  const pt = imgNormCoords(ev);
+  if (pt) sendRemoteInput({ kind: "dblclick", ...pt });
+});
+_screenImg.addEventListener("contextmenu", (ev) => {
+  if (!state.remoteControlOn) return;
+  ev.preventDefault();
+  const pt = imgNormCoords(ev);
+  if (pt) sendRemoteInput({ kind: "click", button: "right", ...pt });
+});
+_screenImg.addEventListener("wheel", (ev) => {
+  if (!state.remoteControlOn) return;
+  ev.preventDefault();
+  sendRemoteInput({ kind: "wheel", delta: ev.deltaY > 0 ? -120 : 120 });
+}, { passive: false });
+
+document.addEventListener("keydown", (ev) => {
+  if (!state.remoteControlOn || $("#modal-screen").classList.contains("hidden")) return;
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+  if (["Shift", "Control", "Alt", "Meta"].includes(ev.key)) return;
+  ev.preventDefault();
+  sendRemoteInput({ kind: "key", key: ev.key, ctrl: ev.ctrlKey, alt: ev.altKey });
+});
+
+// ---- Live Voice Broadcast (16kHz Mono PCM WAV chunks over WS) ----
+function encodeWav16k(float32Buf, inputRate) {
+  const ratio = inputRate / 16000;
+  const outLen = Math.max(1, Math.floor(float32Buf.length / ratio));
+  const pcm = new Int16Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const s = Math.max(-1, Math.min(1, float32Buf[Math.floor(i * ratio)] || 0));
+    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+  const buf = new ArrayBuffer(44 + pcm.length * 2);
+  const v = new DataView(buf);
+  const wStr = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+  wStr(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); wStr(8, "WAVE");
+  wStr(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  wStr(36, "data"); v.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) v.setInt16(44 + i * 2, pcm[i], true);
+  let bin = "";
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function stopVoiceTalk() {
+  state.voiceTalkOn = false;
+  if (state.voiceStream) {
+    state.voiceStream.getTracks().forEach((t) => t.stop());
+    state.voiceStream = null;
+  }
+  if (state.voiceCtx) {
+    state.voiceCtx.close().catch(() => {});
+    state.voiceCtx = null;
+  }
+  const btn = $("#btn-voice-talk");
+  if (btn) {
+    btn.textContent = "Sesli Konuş: KAPALI";
+    btn.classList.remove("btn-cyan");
+    btn.classList.add("btn-dark");
+  }
+}
+
+$("#btn-voice-talk").addEventListener("click", async () => {
+  if (!state.isDutyPc || !state.watchingPcId) return;
+  if (state.voiceTalkOn) {
+    stopVoiceTalk();
+    toast("Sesli yayın durduruldu.");
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    let acc = [];
+    let accLen = 0;
+    const chunkSamples = Math.floor(ctx.sampleRate * 0.45);
+    proc.onaudioprocess = (e) => {
+      if (!state.voiceTalkOn || !state.watchingPcId || !state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+      const ch = new Float32Array(e.inputBuffer.getChannelData(0));
+      acc.push(ch);
+      accLen += ch.length;
+      if (accLen >= chunkSamples) {
+        const merged = new Float32Array(accLen);
+        let off = 0;
+        for (const a of acc) { merged.set(a, off); off += a.length; }
+        acc = []; accLen = 0;
+        const wavB64 = encodeWav16k(merged, ctx.sampleRate);
+        state.ws.send(JSON.stringify({ type: "voice_audio", pc_id: state.watchingPcId, wav_b64: wavB64 }));
+      }
+    };
+    src.connect(proc);
+    proc.connect(ctx.destination);
+    state.voiceStream = stream;
+    state.voiceCtx = ctx;
+    state.voiceTalkOn = true;
+    const btn = $("#btn-voice-talk");
+    btn.textContent = "Sesli Konuş: CANLI ●";
+    btn.classList.remove("btn-dark");
+    btn.classList.add("btn-cyan");
+    toast(`${state.watchingPcId} hoparlörüne canlı sesli yayın başladı!`);
+  } catch (err) {
+    toast("Mikrofon açılamadı: " + (err.message || err), true);
+  }
+});
+
+// ---- Local Duty PC Capabilities & Passwordless Duty Login ----
+async function initLocalCapabilities() {
+  try {
+    const res = await fetch("/api/auth/local-capabilities");
+    if (!res.ok) return;
+    const cap = await res.json();
+    state.isDutyPc = Boolean(cap.is_duty_pc);
+    $("#btn-duty-quick-login").classList.toggle("hidden", !state.isDutyPc);
+    $("#btn-remote-control").classList.toggle("hidden", !state.isDutyPc);
+    $("#btn-voice-talk").classList.toggle("hidden", !state.isDutyPc);
+    $("#btn-drawer-control").classList.toggle("hidden", !state.isDutyPc);
+  } catch { /* ignore */ }
+}
+
+$("#btn-duty-quick-login").addEventListener("click", async () => {
+  $("#login-error").classList.add("hidden");
+  try {
+    const res = await fetch("/api/auth/duty-local", { method: "POST" });
+    if (!res.ok) throw new Error((await res.json()).detail || "Şifresiz giriş başarısız");
+    const data = await res.json();
+    state.token = data.token;
+    localStorage.setItem("aksu_token", data.token);
+    await boot();
+  } catch (err) {
+    $("#login-error").textContent = err.message;
+    $("#login-error").classList.remove("hidden");
+  }
 });
 
 $("#btn-broadcast").addEventListener("click", () => {
@@ -691,7 +1058,15 @@ $("#btn-bulk-shutdown").addEventListener("click", async () => { await api("/api/
 $("#student-search").addEventListener("input", loadStudents);
 $("#add-student-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  await api("/api/students", { method: "POST", body: { student_no: $("#new-st-no").value, full_name: $("#new-st-name").value, class_name: $("#new-st-class").value } });
+  await api("/api/students", {
+    method: "POST",
+    body: {
+      student_no: $("#new-st-no").value,
+      full_name: $("#new-st-name").value,
+      class_name: $("#new-st-class").value,
+      password: $("#new-st-pass").value,
+    },
+  });
   e.target.reset();
   toast("Öğrenci kaydedildi");
   loadStudents();
@@ -705,7 +1080,8 @@ $("#xls-import-input").addEventListener("change", async (e) => {
   try {
     const res = await api("/api/students/import", { method: "POST", body: fd });
     const box = $("#import-result");
-    box.textContent = `İçe aktarma tamamlandı: ${res.added} yeni, ${res.updated} güncellenen öğrenci (${files.length} dosya).`;
+    const pwPart = (res.files || []).reduce((acc, f) => acc + (f.passwords_set || 0), 0);
+    box.textContent = `İçe aktarma tamamlandı: ${res.added} yeni, ${res.updated} güncellenen öğrenci${pwPart ? `, ${pwPart} şifre tanımlandı` : ""} (${files.length} dosya).`;
     box.classList.remove("hidden");
     loadStudents();
   } catch (err) { toast(err.message, true); }
@@ -729,6 +1105,7 @@ $("#settings-form").addEventListener("submit", async (e) => {
       emergency_pin: $("#set-pin").value.trim(),
       screen_watch_notice_seconds: parseInt($("#set-watch-notice").value, 10) || 3,
       banned_apps: $("#set-banned-apps").value.split("\n").map((x) => x.trim()).filter(Boolean),
+      allowed_wifis: $("#set-allowed-wifis").value.split("\n").map((x) => x.trim()).filter(Boolean),
       library_rules: $("#set-rules").value.split("\n").map((x) => x.trim()).filter(Boolean),
     },
   });
@@ -741,4 +1118,5 @@ function downloadReport(fmt) {
 $("#btn-export-csv").addEventListener("click", () => downloadReport("csv"));
 $("#btn-export-pdf").addEventListener("click", () => downloadReport("pdf"));
 
+initLocalCapabilities();
 boot();

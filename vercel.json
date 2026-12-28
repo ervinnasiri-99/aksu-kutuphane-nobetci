@@ -1,0 +1,18 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 300,
+      "includeFiles": "admin-ui/**",
+      "excludeFiles": "{client-agent/**,pxe-deploy/**,desktop-app/**,scripts/**,docs/**,server/tests/**,server/data/**}"
+    }
+  },
+  "schedules": {
+    "supabase-daily-keepalive": {
+      "schedule": "0 6 * * *",
+      "timezone": "Europe/Istanbul",
+      "path": "/api/internal/keepalive",
+      "requestMethod": "POST"
+    }
+  }
+}

@@ -1,7 +1,18 @@
 import argparse
+import ctypes
 import os
+import sys
 import threading
 import tkinter as tk
+
+if sys.platform == "win32":
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
 
 from .kiosk_ui import Window
 from .setup_ui import COMPUTERS, Setup
@@ -24,6 +35,9 @@ def main():
     parser.add_argument(
         "--allow-insecure", action="store_true", help="Şifresiz yerel ağda ws:// kullan"
     )
+    parser.add_argument(
+        "--tamper-event", default="", help="Watchdog yeniden başlatma müdahale olayı"
+    )
     args = parser.parse_args()
     pc = args.pc or ("PC-01" if args.demo or args.check or args.setup else None)
     if pc not in COMPUTERS:
@@ -40,7 +54,7 @@ def main():
                 pc,
                 args.allow_insecure,
             )
-            client = Client(pc, url, os.getenv("AKSU_AGENT_SECRET"))
+            client = Client(pc, url, os.getenv("AKSU_AGENT_SECRET"), initial_tamper=args.tamper_event)
         except ValueError as exc:
             parser.error(str(exc))
     root = tk.Tk()

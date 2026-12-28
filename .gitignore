@@ -34,3 +34,8 @@ Thumbs.db
 
 pxe-deploy/iventoy*
 pxe-deploy/lan-share/
+
+# Node / Electron / Vercel
+node_modules/
+.vercel/
+desktop-app/electron/dist/

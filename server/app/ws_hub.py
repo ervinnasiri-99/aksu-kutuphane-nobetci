@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Set
 
 from fastapi import WebSocket
 
-from .config import DISCOVERY_PORT, HTTP_PORT, SCHOOL_NAME
+from .config import DISCOVERY_PORT, HTTP_PORT, IS_VERCEL, SCHOOL_NAME
 from .db import Database
 
 log = logging.getLogger("aksu.hub")
@@ -37,21 +37,42 @@ class Hub:
         self.db = db
         self.agents: Dict[str, WebSocket] = {}
         self.admins: Set[WebSocket] = set()
+        self.pc_wifi: Dict[str, Dict[str, Any]] = {}
+        self.pc_live: Dict[str, Dict[str, Any]] = {}
         self._ticker_task: asyncio.Task[Any] | None = None
         self._udp_transport: asyncio.BaseTransport | None = None
 
+    def enrich_pc(self, pc: Dict[str, Any]) -> Dict[str, Any]:
+        pid = pc["pc_id"]
+        wifi = self.pc_wifi.get(pid, {})
+        pc["wifi_ssid"] = wifi.get("wifi_ssid", "")
+        pc["visible_wifis"] = wifi.get("visible_wifis", [])
+        live = self.pc_live.get(pid)
+        if live:
+            pc["online"] = pid in self.agents
+            if live.get("locked") is not None:
+                pc["locked"] = bool(live["locked"])
+            pc["cpu_pct"] = live.get("cpu_pct", pc.get("cpu_pct", 0.0))
+            pc["ram_pct"] = live.get("ram_pct", pc.get("ram_pct", 0.0))
+            pc["active_window"] = live.get("active_window", pc.get("active_window", ""))
+            pc["processes"] = live.get("processes", pc.get("processes", []))
+            if live.get("last_seen"):
+                pc["last_seen"] = live["last_seen"]
+        return pc
+
     async def start(self) -> None:
-        loop = asyncio.get_running_loop()
-        try:
-            transport, _ = await loop.create_datagram_endpoint(
-                DiscoveryProtocol,
-                local_addr=("0.0.0.0", DISCOVERY_PORT),
-                allow_broadcast=True,
-            )
-            self._udp_transport = transport
-            log.info("UDP Auto-Discovery listening on port %s", DISCOVERY_PORT)
-        except OSError as exc:
-            log.warning("UDP discovery port %s unavailable: %s", DISCOVERY_PORT, exc)
+        if not IS_VERCEL:
+            loop = asyncio.get_running_loop()
+            try:
+                transport, _ = await loop.create_datagram_endpoint(
+                    DiscoveryProtocol,
+                    local_addr=("0.0.0.0", DISCOVERY_PORT),
+                    allow_broadcast=True,
+                )
+                self._udp_transport = transport
+                log.info("UDP Auto-Discovery listening on port %s", DISCOVERY_PORT)
+            except OSError as exc:
+                log.warning("UDP discovery port %s unavailable: %s", DISCOVERY_PORT, exc)
         self._ticker_task = asyncio.create_task(self._ticker_loop())
 
     async def stop(self) -> None:
@@ -62,9 +83,9 @@ class Hub:
 
     async def _ticker_loop(self) -> None:
         while True:
-            await asyncio.sleep(1)
+            await asyncio.sleep(3)
             try:
-                events = self.db.tick_active_sessions()
+                events = await asyncio.to_thread(self.db.tick_active_sessions)
                 for s in events["warn_5m"]:
                     await self.send_to_agent(s["pc_id"], {
                         "type": "show_message",
@@ -117,10 +138,10 @@ class Hub:
             return False
 
     async def push_session_state(self, pc_id: str) -> None:
-        pc = self.db.get_pc(pc_id)
+        pc = await asyncio.to_thread(self.db.get_pc, pc_id)
         if not pc:
             return
-        settings = self.db.get_settings()
+        settings = await asyncio.to_thread(self.db.get_settings)
         sess = pc.get("session")
         if sess and sess["status"] in ("active", "paused"):
             payload = {
@@ -136,6 +157,7 @@ class Hub:
                 "usb_write_enabled": bool(pc["usb_write_enabled"]),
                 "usb_write_until": pc.get("usb_write_until"),
                 "banned_apps": settings.get("banned_apps", []),
+                "allowed_wifis": settings.get("allowed_wifis", ["FATIH", "f@tih", "MEB"]),
                 "library_rules": settings.get("library_rules", []),
             }
         else:
@@ -152,6 +174,7 @@ class Hub:
                 "usb_write_enabled": False,
                 "usb_write_until": None,
                 "banned_apps": settings.get("banned_apps", []),
+                "allowed_wifis": settings.get("allowed_wifis", ["FATIH", "f@tih", "MEB"]),
                 "library_rules": settings.get("library_rules", []),
             }
         await self.send_to_agent(pc_id, payload)
@@ -167,13 +190,15 @@ class Hub:
             self.admins.discard(ws)
 
     async def broadcast_pc_update(self, pc_id: str) -> None:
-        pc = self.db.get_pc(pc_id)
+        pc = await asyncio.to_thread(self.db.get_pc, pc_id)
         if pc:
-            await self.broadcast_admins({"type": "pc_updated", "pc": pc})
+            await self.broadcast_admins({"type": "pc_updated", "pc": self.enrich_pc(pc)})
 
     async def send_floor_snapshot(self, ws: WebSocket) -> None:
+        pcs = await asyncio.to_thread(self.db.list_pcs)
+        notifs = await asyncio.to_thread(self.db.list_notifications, "pending", 30)
         await ws.send_json({
             "type": "floor_snapshot",
-            "pcs": self.db.list_pcs(),
-            "notifications": self.db.list_notifications(status_filter="pending", limit=30),
+            "pcs": [self.enrich_pc(p) for p in pcs],
+            "notifications": notifs,
         })

@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Aksu Uçak Bakım Teknolojileri MTAL</title>
+  <link rel="icon" type="image/png" href="/static/img/aksu-logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Tektur:wght@500;600;700&display=swap" rel="stylesheet" />
@@ -14,7 +15,7 @@
   <div id="login-overlay" class="login-overlay">
     <div class="login-card">
       <div class="login-brand">
-        <div class="brand-mark lg">Au</div>
+        <div class="brand-mark lg"><img src="/static/img/aksu-logo.png" alt="Aksu MTAL" class="brand-logo" /></div>
         <div>
           <h1 class="font-tektur">Aksu Uçak Bakım Teknolojileri MTAL</h1>
           <p class="muted">Kütüphane Nöbetçi Yönetim Uygulaması</p>
@@ -32,9 +33,11 @@
         <div id="login-error" class="form-error hidden"></div>
         <button type="submit" class="btn btn-cyan btn-full">Giriş Yap</button>
       </form>
+      <button id="btn-duty-quick-login" type="button" class="btn btn-dark btn-full hidden" style="margin-top:10px;border:1px solid #00b8d9;color:#00b8d9;">
+        Nöbetçi Olarak Şifresiz Gir (Bu Bilgisayar)
+      </button>
       <div class="login-hint">
-        <span>Yönetici: <code>ogretmen / aksu2026</code></span>
-        <span>Nöbetçi: <code>nobetci / nobetci2026</code></span>
+        <span>Yetkili kütüphane öğretmeni veya nöbetçi hesabınızla giriş yapın.</span>
       </div>
     </div>
   </div>
@@ -43,7 +46,7 @@
   <div id="app-shell" class="app-shell hidden">
     <!-- LEFT NARROW ICON RAIL -->
     <aside class="rail">
-      <div class="brand-mark" title="Aksu Uçak Bakım Teknolojileri MTAL">Au</div>
+      <div class="brand-mark" title="Aksu Uçak Bakım Teknolojileri MTAL"><img src="/static/img/aksu-logo.png" alt="Aksu MTAL" class="brand-logo" /></div>
       <nav class="rail-nav">
         <button class="rail-btn active" data-view="floor" title="Canlı Salon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
@@ -218,6 +221,10 @@
                   <span>USB Yazma</span>
                   <button id="btn-toggle-usb" class="pill-toggle">Salt Okunur</button>
                 </div>
+                <div class="kv-row">
+                  <span>Wi-Fi / Ağ</span>
+                  <button id="btn-view-wifis" class="pill-toggle">Ağları Gör</button>
+                </div>
                 <div class="kv-sep"></div>
                 <div class="kv-row align-top">
                   <span>Öğrenci</span>
@@ -233,11 +240,15 @@
                 <span id="drawer-heartbeat-text">Son sinyal: —</span>
               </div>
 
-              <!-- LUMOS Screenshot 4 Tall Stacked Primary Buttons -->
+              <!-- Primary Action Tiles: Duraklat | Durdur | Süre Ekle -->
               <div class="drawer-actions-primary">
                 <button id="btn-drawer-pause" class="tile-action dark">
                   <svg class="ico-md" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
                   <span id="pause-btn-label">Duraklat</span>
+                </button>
+                <button id="btn-drawer-stop" class="tile-action danger">
+                  <svg class="ico-md" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                  <span>Durdur</span>
                 </button>
                 <button id="btn-drawer-extend" class="tile-action cyan">
                   <svg class="ico-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
@@ -256,6 +267,10 @@
                 <button class="mini-cmd cmd-btn" data-cmd="screen_watch_start" title="Canlı Ekran İzle (Büyük Öğrenci Uyarılı)">
                   <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                   <span>İzle</span>
+                </button>
+                <button id="btn-drawer-control" class="mini-cmd cmd-btn hidden" data-cmd="remote_control_start" title="Öğrenci PC Ekranını Uzaktan Kontrol Et (Sadece Nöbetçi PC)">
+                  <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="M13 13l6 6"/></svg>
+                  <span>Kontrol</span>
                 </button>
                 <button class="mini-cmd cmd-btn" data-cmd="processes" title="Çalışan Uygulamalar">
                   <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/></svg>
@@ -313,7 +328,7 @@
             <div class="page-head row-between">
               <h1 class="font-tektur page-title">Öğrenci Listesi & Nöbetçiler</h1>
               <div class="row-gap">
-                <label class="btn btn-cyan admin-only" for="xls-import-input">e-Okul (.xls / .xlsx / .csv) İçe Aktar</label>
+                <label class="btn btn-cyan admin-only" for="xls-import-input">e-Okul / Google Forms (.xls / .xlsx / .csv) İçe Aktar</label>
                 <input id="xls-import-input" type="file" multiple accept=".xls,.xlsx,.csv,.XLS" class="hidden" />
               </div>
             </div>
@@ -329,12 +344,13 @@
                 <form id="add-student-form" class="inline-form mb-12">
                   <input id="new-st-no" type="text" placeholder="Okul No" required />
                   <input id="new-st-name" type="text" placeholder="Ad Soyad" required />
-                  <input id="new-st-class" type="text" placeholder="Sınıf (9-A)" />
+                  <input id="new-st-class" type="text" placeholder="Sınıf" />
+                  <input id="new-st-pass" type="password" placeholder="Şifre (ops.)" />
                   <button type="submit" class="btn btn-cyan btn-sm">Ekle</button>
                 </form>
                 <div class="table-wrap max-360">
                   <table class="dark-table" id="students-table">
-                    <thead><tr><th>Okul No</th><th>Ad Soyad</th><th>Sınıf</th></tr></thead>
+                    <thead><tr><th>Okul No</th><th>Ad Soyad</th><th>Sınıf</th><th>Şifre</th><th>Profil</th></tr></thead>
                     <tbody></tbody>
                   </table>
                 </div>
@@ -385,6 +401,10 @@
                 <label class="field">
                   <span>Yasaklı Uygulamalar (her satıra bir .exe adı)</span>
                   <textarea id="set-banned-apps" rows="5"></textarea>
+                </label>
+                <label class="field">
+                  <span>İzinli Wi-Fi Ağları (her satıra bir SSID; dışındakiler kesilip nöbetçiye sorulur)</span>
+                  <textarea id="set-allowed-wifis" rows="3"></textarea>
                 </label>
                 <label class="field">
                   <span>Kilit Ekranı Kütüphane Kuralları (her satıra bir madde)</span>
@@ -483,7 +503,11 @@
           <h2 id="screen-modal-title" class="font-tektur">PC-01 — Canlı Ekran İzleme</h2>
           <span class="text-amber">Öğrenci ekranında şeffaf "EKRANINIZ NÖBETÇİ TARAFINDAN İZLENİYOR" uyarısı gösteriliyor.</span>
         </div>
-        <button id="btn-stop-screen" class="btn btn-danger btn-sm">İzlemeyi Durdur</button>
+        <div class="row-gap">
+          <button id="btn-remote-control" class="btn btn-dark btn-sm hidden" title="Öğrenci PC'nin fare ve klavyesini uzaktan kontrol et">Uzaktan Kontrol: KAPALI</button>
+          <button id="btn-voice-talk" class="btn btn-dark btn-sm hidden" title="Mikrofondan öğrenci PC hoparlörüne canlı sesli konuş">Sesli Konuş: KAPALI</button>
+          <button id="btn-stop-screen" class="btn btn-danger btn-sm">İzlemeyi Durdur</button>
+        </div>
       </div>
       <div class="screen-stage">
         <img id="screen-img" alt="Canlı Ekran" class="hidden" />

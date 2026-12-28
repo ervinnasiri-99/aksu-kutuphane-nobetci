@@ -160,14 +160,17 @@ class Session:
             )
         return ""
 
-    def request(self, kind, *, student_no="", minutes=40, reason="", drive=""):
+    def request(self, kind, *, student_no="", password="", minutes=40, reason="", drive=""):
         if minutes not in DURATIONS:
             raise ValueError("Geçerli bir süre seçin.")
         if kind == "session_request" and self.status == "locked":
             number = student_no.strip()
             if not re.fullmatch(r"[0-9]{1,12}", number):
                 raise ValueError("Okul numaranızı yalnızca rakamla girin.")
-            return {"type": kind, "student_no": number, "requested_minutes": minutes}
+            pw = (password or "").strip()
+            if len(pw) < 4:
+                raise ValueError("Kütüphane şifrenizi girin (en az 4 karakter).")
+            return {"type": kind, "student_no": number, "password": pw, "requested_minutes": minutes}
         if self.status != "active":
             raise ValueError("Aktif oturum bulunamadı.")
         why = clean(reason, 160)

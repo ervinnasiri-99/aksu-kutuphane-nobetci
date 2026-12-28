@@ -9,6 +9,7 @@ from typing import List, Tuple
 import psutil
 
 REG_PATH = r"SYSTEM\CurrentControlSet\Control\StorageDevicePolicies"
+POLICY_REM_DISK = r"SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices\{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}"
 BLOCKED_USB_EXTS = {".exe", ".bat", ".cmd", ".ps1", ".vbs", ".msi", ".scr", ".com"}
 
 
@@ -18,9 +19,15 @@ def set_usb_write_protect(readonly: bool) -> Tuple[bool, str]:
     try:
         import winreg
 
+        val = 1 if readonly else 0
         with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
-            winreg.SetValueEx(key, "WriteProtect", 0, winreg.REG_DWORD, 1 if readonly else 0)
-        mode = "Salt Okunur (WriteProtect=1)" if readonly else "Yazma İzni Açık (WriteProtect=0)"
+            winreg.SetValueEx(key, "WriteProtect", 0, winreg.REG_DWORD, val)
+        try:
+            with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, POLICY_REM_DISK, 0, winreg.KEY_SET_VALUE) as pkey:
+                winreg.SetValueEx(pkey, "Deny_Write", 0, winreg.REG_DWORD, val)
+        except OSError:
+            pass
+        mode = "Tüm USB Sürücüleri Salt Okunur (WriteProtect=1)" if readonly else "Tüm USB Sürücüleri Yazma İzni Açık (WriteProtect=0)"
         return True, f"USB politikası güncellendi: {mode}"
     except PermissionError:
         return False, "USB WriteProtect ayarı için Yönetici/SYSTEM yetkisi gerekiyor."

@@ -31,16 +31,20 @@ def _parse_rows(rows: List[List[str]], default_class: str) -> List[Dict[str, str
     col_last: Optional[int] = None
     col_full: Optional[int] = None
     col_class: Optional[int] = None
+    col_password: Optional[int] = None
 
     for idx, row in enumerate(rows[:30]):
         lowered = [c.lower().replace("ı", "i").replace("ğ", "g").replace("ş", "s").replace("ö", "o").replace("ü", "u").replace("ç", "c") for c in row]
         has_no = any("ogrenci no" in c or "okul no" in c or c in ("no", "numara", "student_no") for c in lowered)
         has_name = any("adi" in c or "ad soyad" in c or c in ("ad", "isim", "full_name", "name") for c in lowered)
-        if has_no and has_name:
+        has_pw = any("sifre" in c or "parola" in c or "password" in c or c == "pin" for c in lowered)
+        if has_no and (has_name or has_pw):
             header_idx = idx
             for c_idx, cell in enumerate(lowered):
                 if col_no is None and ("ogrenci no" in cell or "okul no" in cell or cell in ("no", "numara", "student_no")):
                     col_no = c_idx
+                elif col_password is None and ("sifre" in cell or "parola" in cell or "password" in cell or cell == "pin"):
+                    col_password = c_idx
                 elif col_full is None and ("ad soyad" in cell or "ad-soyad" in cell or cell in ("full_name", "name")):
                     col_full = c_idx
                 elif col_first is None and (cell in ("adi", "ad", "isim", "first_name") or (cell.startswith("ad") and "soyad" not in cell)):
@@ -80,15 +84,19 @@ def _parse_rows(rows: List[List[str]], default_class: str) -> List[Dict[str, str
             last = row[col_last] if (col_last is not None and col_last < len(row)) else ""
             full_name = f"{first} {last}".strip()
 
-        if not full_name:
+        pw = row[col_password].strip() if (col_password is not None and col_password < len(row) and row[col_password]) else ""
+        if not full_name and not pw:
             continue
 
         cls = row[col_class] if (col_class is not None and col_class < len(row) and row[col_class]) else default_class
-        students.append({
+        item: Dict[str, str] = {
             "student_no": s_no,
             "full_name": " ".join(full_name.split()),
             "class_name": cls.strip() or default_class,
-        })
+        }
+        if pw:
+            item["password"] = pw
+        students.append(item)
 
     return students
 

@@ -8,28 +8,36 @@ from typing import Any, Dict, List
 from .db import Database
 
 
+def _scalar(row: Any) -> Any:
+    return next(iter(row.values())) if isinstance(row, dict) else row[0]
+
+
 def get_analytics_summary(db: Database, days: int = 30) -> Dict[str, Any]:
     since = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
     with db.connect() as conn:
-        total_sessions = conn.execute("SELECT COUNT(*) FROM sessions WHERE started_at >= ?", (since,)).fetchone()[0]
-        total_students = conn.execute("SELECT COUNT(*) FROM students").fetchone()[0]
-        tamper_count = conn.execute(
-            "SELECT COUNT(*) FROM audit_logs WHERE event_type = 'tamper_alert' AND created_at >= ?", (since,)
-        ).fetchone()[0]
-        total_minutes = conn.execute(
-            "SELECT COALESCE(SUM(duration_seconds - remaining_seconds), 0) / 60 FROM sessions WHERE started_at >= ?",
+        total_sessions = _scalar(conn.execute("SELECT COUNT(*) AS c FROM sessions WHERE started_at >= ?", (since,)).fetchone())
+        total_students = _scalar(conn.execute("SELECT COUNT(*) AS c FROM students").fetchone())
+        tamper_count = _scalar(conn.execute(
+            "SELECT COUNT(*) AS c FROM audit_logs WHERE event_type = 'tamper_alert' AND created_at >= ?", (since,)
+        ).fetchone())
+        total_minutes = _scalar(conn.execute(
+            "SELECT COALESCE(SUM(duration_seconds - remaining_seconds), 0) / 60.0 AS m FROM sessions WHERE started_at >= ?",
             (since,),
-        ).fetchone()[0]
+        ).fetchone())
 
         by_day = [
-            dict(r)
+            {
+                "day": r["day"],
+                "sessions": int(r["sessions"]),
+                "minutes": round(float(r["minutes"] or 0), 1),
+            }
             for r in conn.execute(
                 """
                 SELECT substr(started_at, 1, 10) AS day, COUNT(*) AS sessions,
-                       ROUND(COALESCE(SUM(CASE WHEN unlimited = 1 THEN 40 ELSE (duration_seconds - remaining_seconds) / 60.0 END), 0), 1) AS minutes
+                       COALESCE(SUM(CASE WHEN unlimited = 1 THEN 40 ELSE (duration_seconds - remaining_seconds) / 60.0 END), 0) AS minutes
                 FROM sessions
                 WHERE started_at >= ?
-                GROUP BY day
+                GROUP BY substr(started_at, 1, 10)
                 ORDER BY day ASC
                 """,
                 (since,),

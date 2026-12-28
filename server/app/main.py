@@ -1,20 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
+import json
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .auth import create_token, decode_token, get_current_operator, require_admin, verify_password
-from .config import ADMIN_UI_DIR, AGENT_SECRET, SCHOOL_NAME
-from .db import Database
+from .config import ADMIN_UI_DIR, AGENT_SECRET, CRON_SECRET, SCHOOL_NAME
+from .db import Database, VAULT_MAX_FILE_BYTES, VAULT_MAX_TOTAL_BYTES
 from .importers import parse_student_file
 from .reports import export_sessions_csv, export_sessions_pdf, get_analytics_summary
 from .wol import send_wol
@@ -76,6 +78,22 @@ class StudentCreateRequest(BaseModel):
     student_no: str
     full_name: str
     class_name: str = ""
+    password: str = ""
+
+
+class StudentPasswordRequest(BaseModel):
+    password: str
+
+
+class VaultPruneItem(BaseModel):
+    folder: str
+    rel_path: str
+
+
+class VaultPruneRequest(BaseModel):
+    pc_id: str
+    session_id: int
+    keep: List[VaultPruneItem] = []
 
 
 class OperatorCreateRequest(BaseModel):
@@ -107,6 +125,26 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        resp = await call_next(request)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com; "
+            "img-src 'self' data:; "
+            "connect-src 'self' ws: wss:; "
+            "frame-ancestors 'none'; "
+            "base-uri 'self'"
+        )
+        return resp
+
     # ---------- Auth ----------
     @app.post("/api/auth/login")
     async def login(req: LoginRequest):
@@ -120,6 +158,30 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
             "operator": {"id": op["id"], "username": op["username"], "full_name": op["full_name"], "role": op["role"]},
         }
 
+    def _is_local_duty_host(host: str) -> bool:
+        return (host or "").strip().lower() in ("127.0.0.1", "::1", "localhost")
+
+    @app.get("/api/auth/local-capabilities")
+    async def local_capabilities(request: Request):
+        host = request.client.host if request.client else ""
+        is_local = _is_local_duty_host(host)
+        return {"is_duty_pc": is_local, "remote_control": is_local, "voice_broadcast": is_local}
+
+    @app.post("/api/auth/duty-local")
+    async def duty_local_login(request: Request):
+        host = request.client.host if request.client else ""
+        if not _is_local_duty_host(host):
+            raise HTTPException(status_code=403, detail="Şifresiz nöbetçi girişi yalnızca nöbetçi bilgisayarından yapılabilir.")
+        op = db.get_operator_by_username("nobetci")
+        if not op or not op["active"]:
+            raise HTTPException(status_code=404, detail="Nöbetçi hesabı bulunamadı.")
+        token = create_token({"sub": op["username"], "role": op["role"], "full_name": op["full_name"]})
+        db.add_log("login", f"{op['full_name']} yerel şifresiz nöbetçi girişi yaptı", operator_username=op["username"])
+        return {
+            "token": token,
+            "operator": {"username": op["username"], "full_name": op["full_name"], "role": op["role"]},
+        }
+
     @app.get("/api/auth/me")
     async def me(operator: Dict[str, Any] = Depends(get_current_operator)):
         return {"operator": operator, "school_name": SCHOOL_NAME}
@@ -127,7 +189,7 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
     # ---------- PCs & Sessions ----------
     @app.get("/api/pcs")
     async def list_pcs(_op: Dict[str, Any] = Depends(get_current_operator)):
-        return {"pcs": db.list_pcs()}
+        return {"pcs": [hub.enrich_pc(p) for p in db.list_pcs()]}
 
     @app.post("/api/pcs/{pc_id}/session/start")
     async def start_session(pc_id: str, req: StartSessionRequest, op: Dict[str, Any] = Depends(get_current_operator)):
@@ -289,6 +351,8 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
         elif action == "screen_watch_stop":
             db.set_pc_field(pc_id, watching_by=None)
             delivered = await hub.send_to_agent(pc_id, {"type": "screen_watch_stop"})
+        elif action == "screen_snapshot":
+            delivered = await hub.send_to_agent(pc_id, {"type": "screen_snapshot"})
         elif action == "cleanup":
             delivered = await hub.send_to_agent(pc_id, {
                 "type": "cleanup_trigger",
@@ -300,6 +364,8 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
         elif action == "dismiss_tamper":
             db.set_pc_field(pc_id, tamper_active=0)
             delivered = await hub.send_to_agent(pc_id, {"type": "dismiss_tamper", "operator": op["full_name"]})
+        elif action == "disconnect_wifi":
+            delivered = await hub.send_to_agent(pc_id, {"type": "wifi_grant", "ssid": "", "allowed": False})
         else:
             raise HTTPException(status_code=400, detail=f"Bilinmeyen komut: {action}")
 
@@ -349,7 +415,7 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
     async def resolve_notification(
         notif_id: int, req: ResolveNotificationRequest, op: Dict[str, Any] = Depends(get_current_operator)
     ):
-        notif = db.resolve_notification(notif_id, req.decision, op["username"])
+        notif = await asyncio.to_thread(db.resolve_notification, notif_id, req.decision, op["username"])
         if not notif:
             raise HTTPException(status_code=404, detail="Bildirim bulunamadı")
         pc_id = notif["pc_id"]
@@ -357,31 +423,41 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
 
         if req.decision == "approved":
             if notif["type"] in ("extend_request", "usb_write_request") and payload.get("session_id") is not None:
-                cur_sess = db.get_active_session_for_pc(pc_id)
+                cur_sess = await asyncio.to_thread(db.get_active_session_for_pc, pc_id)
                 if not cur_sess or int(cur_sess["id"]) != int(payload["session_id"]):
-                    db.resolve_notification(notif_id, "rejected", op["username"])
+                    await asyncio.to_thread(db.resolve_notification, notif_id, "rejected", op["username"])
                     raise HTTPException(
                         status_code=409,
                         detail="Bu talep önceki bir oturuma ait olduğu için yeni öğrenciye uygulanmadı.",
                     )
             if notif["type"] == "session_request":
                 s_no = str(payload.get("student_no", "")).strip()
-                found = db.get_student_by_no(s_no) if s_no else None
+                found = await asyncio.to_thread(db.get_student_by_no, s_no) if s_no else None
                 s_name = (found["full_name"] if found else payload.get("student_name")) or f"Öğrenci #{s_no}"
                 s_cls = (found["class_name"] if found else payload.get("class_name")) or ""
                 mins = int(payload.get("requested_minutes") or req.duration_minutes or 40)
-                db.start_session(pc_id, s_name, s_no, s_cls, op["username"], duration_minutes=mins, student_id=found["id"] if found else None)
+                await asyncio.to_thread(
+                    db.start_session,
+                    pc_id, s_name, s_no, s_cls, op["username"],
+                    duration_minutes=mins, student_id=found["id"] if found else None,
+                )
                 await hub.push_session_state(pc_id)
             elif notif["type"] == "extend_request":
                 mins = int(payload.get("requested_minutes") or req.duration_minutes or 40)
-                db.extend_session(pc_id, mins)
+                await asyncio.to_thread(db.extend_session, pc_id, mins)
                 await hub.push_session_state(pc_id)
             elif notif["type"] == "usb_write_request":
                 mins = int(req.duration_minutes or 15)
                 until = (datetime.now().astimezone() + timedelta(minutes=mins)).isoformat(timespec="seconds")
-                db.set_pc_field(pc_id, usb_write_enabled=1, usb_write_until=until)
+                await asyncio.to_thread(db.set_pc_field, pc_id, usb_write_enabled=1, usb_write_until=until)
                 await hub.send_to_agent(pc_id, {"type": "usb_write_grant", "enabled": True, "duration_minutes": mins})
+            elif notif["type"] == "wifi_request":
+                ssid = str(payload.get("ssid", "")).strip()
+                await hub.send_to_agent(pc_id, {"type": "wifi_grant", "ssid": ssid, "allowed": True})
         elif req.decision == "rejected":
+            if notif["type"] == "wifi_request":
+                ssid = str(payload.get("ssid", "")).strip()
+                await hub.send_to_agent(pc_id, {"type": "wifi_grant", "ssid": ssid, "allowed": False})
             await hub.send_to_agent(pc_id, {
                 "type": "request_result",
                 "request_id": str(payload.get("request_id") or notif_id),
@@ -390,10 +466,13 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
                 "reason": "Talebiniz nöbetçi tarafından reddedildi.",
             })
         elif notif["type"] == "tamper_alert":
-            db.set_pc_field(pc_id, tamper_active=0)
+            await asyncio.to_thread(db.set_pc_field, pc_id, tamper_active=0)
             await hub.send_to_agent(pc_id, {"type": "dismiss_tamper", "operator": op["full_name"]})
 
-        db.add_log("notification_resolved", f"Bildirim #{notif_id} ({notif['type']}) -> {req.decision}", pc_id=pc_id, operator_username=op["username"])
+        await asyncio.to_thread(
+            db.add_log, "notification_resolved", f"Bildirim #{notif_id} ({notif['type']}) -> {req.decision}",
+            pc_id=pc_id, operator_username=op["username"],
+        )
         await hub.broadcast_pc_update(pc_id)
         await hub.broadcast_admins({"type": "notification_resolved", "notification": notif})
         return {"notification": notif}
@@ -410,9 +489,121 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
 
     @app.post("/api/students")
     async def add_student(req: StudentCreateRequest, op: Dict[str, Any] = Depends(get_current_operator)):
-        student = db.upsert_student(req.student_no, req.full_name, req.class_name)
+        student = db.upsert_student(req.student_no, req.full_name, req.class_name, password=req.password)
         db.add_log("student_upsert", f"Öğrenci kaydedildi: {student['full_name']} ({student['student_no']})", operator_username=op["username"])
         return {"student": student}
+
+    @app.post("/api/students/{student_no}/password")
+    async def set_student_password_endpoint(
+        student_no: str,
+        req: StudentPasswordRequest,
+        op: Dict[str, Any] = Depends(require_admin),
+    ):
+        try:
+            student = db.set_student_password(student_no, req.password)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if not student:
+            raise HTTPException(status_code=404, detail="Öğrenci bulunamadı")
+        db.add_log("student_password_set", f"Öğrenci şifresi güncellendi: {student['full_name']} ({student['student_no']})", operator_username=op["username"])
+        return {"student": student}
+
+    # ---------- Student Profile Vault (Agent-only, session-bound) ----------
+    def _authorize_vault_agent(authorization: str, pc_id: str, session_id: int, allow_recently_ended: bool = False) -> Dict[str, Any]:
+        bearer = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+        if not bearer or not hmac.compare_digest(bearer, AGENT_SECRET):
+            raise HTTPException(status_code=401, detail="Yetkisiz istemci")
+        sess = db.get_session_by_id(session_id)
+        if not sess or sess["pc_id"] != pc_id:
+            raise HTTPException(status_code=404, detail="Oturum bulunamadı")
+        if sess["status"] not in ("active", "paused"):
+            if not allow_recently_ended:
+                raise HTTPException(status_code=403, detail="Aktif oturum yok")
+            ended_at = sess.get("ended_at")
+            if ended_at:
+                try:
+                    end_dt = ended_at if isinstance(ended_at, datetime) else datetime.fromisoformat(str(ended_at))
+                    if end_dt.tzinfo is None:
+                        end_dt = end_dt.replace(tzinfo=datetime.now().astimezone().tzinfo)
+                    if (datetime.now().astimezone() - end_dt).total_seconds() > 180:
+                        raise HTTPException(status_code=403, detail="Oturum senkron süresi doldu")
+                except ValueError:
+                    pass
+        student_id = sess.get("student_id")
+        if not student_id and sess.get("student_no"):
+            st = db.get_student_by_no(sess["student_no"])
+            student_id = st["id"] if st else None
+        if not student_id:
+            raise HTTPException(status_code=400, detail="Bu oturum kayıtlı bir öğrenci profiline bağlı değil")
+        return {"session": sess, "student_id": int(student_id)}
+
+    @app.get("/api/vault/manifest")
+    async def vault_manifest(
+        pc_id: str,
+        session_id: int,
+        authorization: str = Header(default=""),
+    ):
+        ctx = _authorize_vault_agent(authorization, pc_id, session_id, allow_recently_ended=True)
+        files = db.list_vault_files(ctx["student_id"])
+        used = sum(int(f["size_bytes"]) for f in files)
+        return {
+            "student_id": ctx["student_id"],
+            "quota_bytes": VAULT_MAX_TOTAL_BYTES,
+            "max_file_bytes": VAULT_MAX_FILE_BYTES,
+            "used_bytes": used,
+            "files": files,
+        }
+
+    @app.get("/api/vault/file/{file_id}")
+    async def vault_download_file(
+        file_id: int,
+        pc_id: str,
+        session_id: int,
+        authorization: str = Header(default=""),
+    ):
+        ctx = _authorize_vault_agent(authorization, pc_id, session_id, allow_recently_ended=False)
+        res = db.get_vault_file_bytes(ctx["student_id"], file_id)
+        if not res:
+            raise HTTPException(status_code=404, detail="Dosya bulunamadı")
+        meta, raw = res
+        return Response(content=raw, media_type="application/octet-stream", headers={"X-Vault-Sha256": meta["sha256"]})
+
+    @app.put("/api/vault/file")
+    async def vault_upload_file(
+        request: Request,
+        pc_id: str,
+        session_id: int,
+        folder: str,
+        rel_path: str,
+        sha256: str = "",
+        append: bool = False,
+        total_size: Optional[int] = None,
+        authorization: str = Header(default=""),
+    ):
+        ctx = _authorize_vault_agent(authorization, pc_id, session_id, allow_recently_ended=True)
+        chunk = await request.body()
+        try:
+            saved = db.write_vault_file_chunk(
+                ctx["student_id"],
+                folder=folder,
+                rel_path=rel_path,
+                chunk=chunk,
+                sha256=sha256,
+                append=append,
+                total_size=total_size,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, **saved}
+
+    @app.post("/api/vault/prune")
+    async def vault_prune(
+        req: VaultPruneRequest,
+        authorization: str = Header(default=""),
+    ):
+        ctx = _authorize_vault_agent(authorization, req.pc_id, req.session_id, allow_recently_ended=True)
+        removed = db.prune_vault_files(ctx["student_id"], [(k.folder, k.rel_path) for k in req.keep])
+        return {"ok": True, "removed": removed}
 
     @app.post("/api/students/import")
     async def import_students(
@@ -503,15 +694,47 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
     # ---------- WebSockets ----------
     @app.websocket("/ws/admin")
     async def ws_admin(ws: WebSocket, token: str = ""):
-        if not decode_token(token):
+        op = decode_token(token)
+        if not op:
             await ws.close(code=4401)
             return
+        is_local = _is_local_duty_host(ws.client.host if ws.client else "")
         await ws.accept()
         hub.admins.add(ws)
         try:
             await hub.send_floor_snapshot(ws)
             while True:
-                await ws.receive_text()
+                raw = await ws.receive_text()
+                if not is_local:
+                    continue
+                try:
+                    msg = json.loads(raw)
+                except Exception:
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                mtype = msg.get("type")
+                target_pc = str(msg.get("pc_id") or "").strip()
+                if mtype == "remote_input" and target_pc:
+                    await hub.send_to_agent(target_pc, {
+                        "type": "remote_input",
+                        "kind": msg.get("kind"),
+                        "x": msg.get("x", 0),
+                        "y": msg.get("y", 0),
+                        "button": msg.get("button", "left"),
+                        "delta": msg.get("delta", 0),
+                        "key": msg.get("key", ""),
+                        "ctrl": bool(msg.get("ctrl")),
+                        "alt": bool(msg.get("alt")),
+                    })
+                elif mtype == "voice_audio" and target_pc:
+                    wav_b64 = str(msg.get("wav_b64") or "")
+                    if 40 < len(wav_b64) < 700_000:
+                        await hub.send_to_agent(target_pc, {
+                            "type": "voice_audio",
+                            "wav_b64": wav_b64,
+                            "operator": op.get("full_name", "Nöbetçi"),
+                        })
         except WebSocketDisconnect:
             hub.admins.discard(ws)
 
@@ -525,7 +748,7 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
             return
         await ws.accept()
         hub.agents[pc_id] = ws
-        db.register_pc(pc_id, ip=ws.client.host if ws.client else "")
+        await asyncio.to_thread(db.register_pc, pc_id, ip=ws.client.host if ws.client else "")
         await hub.push_session_state(pc_id)
         await hub.broadcast_pc_update(pc_id)
 
@@ -535,7 +758,8 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
                 mtype = msg.get("type")
 
                 if mtype == "register":
-                    db.register_pc(
+                    await asyncio.to_thread(
+                        db.register_pc,
                         pc_id,
                         hostname=msg.get("hostname", pc_id),
                         mac=msg.get("mac", ""),
@@ -546,32 +770,142 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
                     await hub.broadcast_pc_update(pc_id)
 
                 elif mtype == "heartbeat":
-                    db.update_pc_heartbeat(
-                        pc_id,
-                        locked=msg.get("locked"),
-                        cpu_pct=float(msg.get("cpu_pct", 0)),
-                        ram_pct=float(msg.get("ram_pct", 0)),
-                        usb_write_enabled=msg.get("usb_write_enabled"),
-                        active_window=msg.get("active_window", ""),
-                        processes=msg.get("processes", []),
-                    )
-                    await hub.broadcast_pc_update(pc_id)
+                    hub.pc_wifi[pc_id] = {
+                        "wifi_ssid": str(msg.get("wifi_ssid", "") or ""),
+                        "visible_wifis": msg.get("visible_wifis") or [],
+                    }
+                    prev_live = hub.pc_live.get(pc_id) or {}
+                    now_ts = datetime.now().astimezone().isoformat(timespec="seconds")
+                    locked_val = msg.get("locked")
+                    procs_list = msg.get("processes", []) or []
+                    # Audit log newly opened visible user-space apps during unlocked sessions
+                    if locked_val is False:
+                        prev_apps = set(prev_live.get("open_app_keys") or [])
+                        cur_apps = set()
+                        for pr in procs_list:
+                            aname = str(pr.get("name") or "").strip()
+                            atitle = str(pr.get("title") or "").strip()
+                            if not aname:
+                                continue
+                            akey = f"{aname}|{atitle[:60]}"
+                            cur_apps.add(akey)
+                            if akey not in prev_apps:
+                                label = f"{aname} — {atitle}" if atitle else aname
+                                asyncio.create_task(asyncio.to_thread(
+                                    db.add_log, "app_opened", f"{pc_id} uygulama açıldı: {label}",
+                                    pc_id=pc_id, severity="info",
+                                ))
+                    else:
+                        cur_apps = set()
+                    hub.pc_live[pc_id] = {
+                        "locked": locked_val,
+                        "cpu_pct": float(msg.get("cpu_pct", 0)),
+                        "ram_pct": float(msg.get("ram_pct", 0)),
+                        "usb_write_enabled": msg.get("usb_write_enabled"),
+                        "active_window": msg.get("active_window", ""),
+                        "processes": procs_list,
+                        "open_app_keys": list(cur_apps),
+                        "last_seen": now_ts,
+                        "last_db_sync": prev_live.get("last_db_sync", 0.0),
+                    }
+                    # Only hit remote Postgres if locked state changed or >60s since last sync
+                    import time as _t
+                    need_db = (prev_live.get("locked") != locked_val) or ((_t.monotonic() - float(prev_live.get("last_db_sync", 0.0))) > 60.0)
+                    if need_db:
+                        hub.pc_live[pc_id]["last_db_sync"] = _t.monotonic()
+                        await asyncio.to_thread(
+                            db.update_pc_heartbeat,
+                            pc_id,
+                            locked=locked_val,
+                            cpu_pct=float(msg.get("cpu_pct", 0)),
+                            ram_pct=float(msg.get("ram_pct", 0)),
+                            usb_write_enabled=msg.get("usb_write_enabled"),
+                            active_window=msg.get("active_window", ""),
+                            processes=msg.get("processes", []),
+                        )
+                        await hub.broadcast_pc_update(pc_id)
+                    else:
+                        await hub.broadcast_admins({
+                            "type": "pc_telemetry",
+                            "pc_id": pc_id,
+                            "online": True,
+                            "locked": bool(locked_val) if locked_val is not None else True,
+                            "cpu_pct": float(msg.get("cpu_pct", 0)),
+                            "ram_pct": float(msg.get("ram_pct", 0)),
+                            "wifi_ssid": hub.pc_wifi[pc_id]["wifi_ssid"],
+                            "visible_wifis": hub.pc_wifi[pc_id]["visible_wifis"],
+                            "processes": msg.get("processes", []),
+                            "last_seen": now_ts,
+                        })
 
-                elif mtype in ("session_request", "extend_request", "usb_write_request"):
+                elif mtype == "session_request":
                     s_no = str(msg.get("student_no", "")).strip()
-                    found = db.get_student_by_no(s_no) if s_no else None
-                    s_name = (found["full_name"] if found else msg.get("student_name")) or (f"No: {s_no}" if s_no else "Öğrenci")
+                    s_pw = str(msg.get("password", "")).strip()
+                    req_id = str(msg.get("request_id") or uuid.uuid4().hex)
+                    mins = int(msg.get("requested_minutes") or 40)
+                    student, err = db.verify_student_credentials(s_no, s_pw)
+                    if not student:
+                        db.add_log(
+                            "student_auth_failed",
+                            f"{pc_id} hatalı öğrenci giriş denemesi (Okul No: {s_no or '-'}) — {err}",
+                            pc_id=pc_id,
+                            severity="warning",
+                        )
+                        await hub.send_to_agent(
+                            pc_id,
+                            {
+                                "type": "request_result",
+                                "request_id": req_id,
+                                "request_type": "session_request",
+                                "decision": "rejected",
+                                "reason": err,
+                            },
+                        )
+                        continue
+                    safe_payload = {
+                        "type": "session_request",
+                        "request_id": req_id,
+                        "student_id": student["id"],
+                        "student_no": student["student_no"],
+                        "student_name": student["full_name"],
+                        "class_name": student["class_name"],
+                        "requested_minutes": mins,
+                        "password_verified": True,
+                    }
+                    title = f"{pc_id} — Oturum Onayı: {student['full_name']} ({student['class_name'] or '-'})"
+                    detail = f"Okul No: {student['student_no']} • Sınıf: {student['class_name'] or '-'} • Süre: {mins} dk • Şifre Doğrulandı"
+                    notif = db.create_notification(pc_id, "session_request", title, detail=detail, severity="info", payload=safe_payload)
+                    await hub.broadcast_admins({"type": "notification_new", "notification": notif})
+
+                elif mtype in ("extend_request", "usb_write_request"):
                     titles = {
-                        "session_request": f"{pc_id} — Oturum İsteği ({s_name})",
                         "extend_request": f"{pc_id} — Süre Uzatma İsteği",
                         "usb_write_request": f"{pc_id} — USB Yazma İzni İsteği",
                     }
-                    detail = msg.get("reason") or (
-                        f"Okul No: {s_no} | Sınıf: {found['class_name'] if found else msg.get('class_name', '-')}"
-                        if mtype == "session_request"
-                        else f"İstenen: {msg.get('requested_minutes', 15)} dk"
-                    )
+                    detail = msg.get("reason") or f"İstenen: {msg.get('requested_minutes', 15)} dk"
                     notif = db.create_notification(pc_id, mtype, titles[mtype], detail=detail, severity="info", payload=msg)
+                    await hub.broadcast_admins({"type": "notification_new", "notification": notif})
+
+                elif mtype == "wifi_request":
+                    ssid = str(msg.get("ssid", "")).strip() or "Bilinmeyen Ağ"
+                    sig = str(msg.get("signal", "")).strip()
+                    title = f"{pc_id} — Yetkisiz Wi-Fi / Hotspot ({ssid})"
+                    detail = f"MEB/FATİH dışı ağ tespit edildi ve kesildi: {ssid}{f' ({sig})' if sig else ''}. İzin verilsin mi?"
+                    notif = db.create_notification(
+                        pc_id,
+                        "wifi_request",
+                        title,
+                        detail=detail,
+                        severity="warning",
+                        payload={
+                            "type": "wifi_request",
+                            "ssid": ssid,
+                            "bssid": str(msg.get("bssid", "")),
+                            "signal": sig,
+                            "session_id": msg.get("session_id"),
+                        },
+                    )
+                    db.add_log("wifi_unauthorized", f"{pc_id} MEB dışı Wi-Fi/Hotspot bağlantısı engellendi: {ssid}", pc_id=pc_id, severity="warning")
                     await hub.broadcast_admins({"type": "notification_new", "notification": notif})
 
                 elif mtype == "tamper_alert":
@@ -602,9 +936,24 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
                     db.add_log("cmd_result", f"{pc_id}: {msg.get('message', '')}", pc_id=pc_id, severity="info" if msg.get("ok") else "warning")
 
         except WebSocketDisconnect:
-            hub.agents.pop(pc_id, None)
-            db.set_pc_online(pc_id, False)
-            await hub.broadcast_pc_update(pc_id)
+            if hub.agents.get(pc_id) is ws:
+                hub.agents.pop(pc_id, None)
+                await asyncio.to_thread(db.set_pc_online, pc_id, False)
+                await hub.broadcast_pc_update(pc_id)
+
+    # ---------- Health & Daily Supabase Keep-Alive ----------
+    @app.get("/api/health")
+    async def health():
+        return {"ok": True, "backend": "postgres" if db.is_postgres else "sqlite"}
+
+    @app.api_route("/api/internal/keepalive", methods=["GET", "POST"])
+    async def supabase_keepalive(authorization: str = Header(default="")):
+        if CRON_SECRET:
+            expected = f"Bearer {CRON_SECRET}"
+            if not hmac.compare_digest(authorization.strip(), expected):
+                raise HTTPException(status_code=401, detail="Unauthorized")
+        ping = db.record_keepalive(source="vercel-schedule", note="daily keepalive")
+        return {"ok": True, "ping": ping}
 
     # ---------- Static Admin UI ----------
     if ADMIN_UI_DIR.exists():

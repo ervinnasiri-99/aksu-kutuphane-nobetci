@@ -11,7 +11,10 @@ SYSTEM_IGNORE = {
     "system", "system idle process", "registry", "smss.exe", "csrss.exe",
     "wininit.exe", "services.exe", "lsass.exe", "svchost.exe", "explorer.exe",
     "dwm.exe", "taskhostw.exe", "sihost.exe", "ctfmon.exe", "python.exe",
-    "pythonw.exe", "aksuogrenci.exe",
+    "pythonw.exe", "aksuogrenci.exe", "textinputhost.exe", "searchhost.exe",
+    "startmenuexperiencehost.exe", "shellexperiencehost.exe", "lockapp.exe",
+    "runtimebroker.exe", "applicationframehost.exe", "systemsettings.exe",
+    "widgets.exe", "widgetservice.exe", "msedgewebview2.exe", "conhost.exe",
 }
 
 
@@ -69,7 +72,75 @@ def enforce_banned_apps(banned_apps: List[str]) -> List[str]:
 
 
 def list_user_processes(limit: int = 25) -> List[Dict[str, Any]]:
-    items: List[Dict[str, Any]] = []
+    """Return ONLY real visible user-space desktop applications with their window titles."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            GWL_EXSTYLE = -20
+            WS_EX_TOOLWINDOW = 0x00000080
+
+            user32.IsWindowVisible.argtypes = [wintypes.HWND]
+            user32.IsWindowVisible.restype = wintypes.BOOL
+            user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+            user32.GetWindowTextLengthW.restype = ctypes.c_int
+            user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+            user32.GetWindowTextW.restype = ctypes.c_int
+            user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+            user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+            user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+            user32.GetWindowLongW.restype = ctypes.c_long
+
+            found: List[Tuple[int, str]] = []
+            WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+            @WNDENUMPROC
+            def _enum_cb(hwnd, _lparam):
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                if ex & WS_EX_TOOLWINDOW:
+                    return True
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length <= 0:
+                    return True
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                title = (buf.value or "").strip()
+                if not title or title in ("Program Manager", "Windows Input Experience"):
+                    return True
+                pid = wintypes.DWORD(0)
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if pid.value:
+                    found.append((int(pid.value), title))
+                return True
+
+            user32.EnumWindows(_enum_cb, 0)
+
+            items: List[Dict[str, Any]] = []
+            seen_pids = set()
+            for pid, title in found:
+                if pid in seen_pids:
+                    continue
+                try:
+                    p = psutil.Process(pid)
+                    name = p.name() or ""
+                    low = name.lower()
+                    if not name or low in SYSTEM_IGNORE:
+                        continue
+                    seen_pids.add(pid)
+                    items.append({"pid": pid, "name": name, "title": title[:120]})
+                    if len(items) >= limit:
+                        break
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    continue
+            return items
+        except Exception:
+            pass
+
+    items = []
     seen = set()
     for p in psutil.process_iter(["pid", "name"]):
         try:

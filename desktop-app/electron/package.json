@@ -1,0 +1,40 @@
+{
+  "name": "aksu-kutuphane-nobetci-desktop",
+  "version": "1.0.0",
+  "description": "Aksu Ucak Bakim Teknolojileri MTAL - Kutuphane Nobetci Yonetim Konsolu (Electron)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:portable": "electron-builder --win portable --x64",
+    "build:nsis": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "tr.edu.meb.aksu.kutuphane.nobetci",
+    "productName": "Aksu Kutuphane Nobetci",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "offline.html",
+      "config.json",
+      "aksu-logo.png",
+      "aksu-logo.ico",
+      "package.json"
+    ],
+    "win": {
+      "icon": "aksu-logo.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    }
+  }
+}
