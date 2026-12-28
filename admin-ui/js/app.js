@@ -232,7 +232,6 @@ function renderDrawer() {
     ? `Çevrimiçi • CPU %${Math.round(pc.cpu_pct)} • RAM %${Math.round(pc.ram_pct)}`
     : "Bağlantı yok (Çevrimdışı)";
 
-  const hasSess = Boolean(sess);
   $("#btn-drawer-start").classList.toggle("hidden", hasSess);
   $(".drawer-actions-primary").classList.toggle("hidden", !hasSess);
   $("#btn-drawer-move").classList.toggle("hidden", !hasSess);
