@@ -7,8 +7,8 @@
   const DAILY_CHAPTERS = [
     {
       title: "1. Canlı Salon & PC Durumları",
-      start: 0,
-      end: 10,
+      start: 0.0,
+      end: 14.08,
       img: "/static/assets/guides/floor.png",
       cursor: { x: 28, y: 46 },
       zoom: { scale: 1.18, ox: 30, oy: 45 },
@@ -17,8 +17,8 @@
     },
     {
       title: "2. Bildirim Zili & İstek Onayı",
-      start: 10,
-      end: 20,
+      start: 14.08,
+      end: 27.5,
       img: "/static/assets/guides/notifs.png",
       cursor: { x: 78, y: 66 },
       zoom: { scale: 1.22, ox: 55, oy: 52 },
@@ -27,8 +27,8 @@
     },
     {
       title: "3. Güvenlik Kuralı & Misafir Oturum",
-      start: 20,
-      end: 30,
+      start: 27.5,
+      end: 43.29,
       img: "/static/assets/guides/session_modal.png",
       cursor: { x: 36, y: 42 },
       zoom: { scale: 1.24, ox: 38, oy: 44 },
@@ -37,8 +37,8 @@
     },
     {
       title: "4. 6 Haneli Şifre Kurulum Kodu",
-      start: 30,
-      end: 40,
+      start: 43.29,
+      end: 58.79,
       img: "/static/assets/guides/students.png",
       cursor: { x: 46, y: 48 },
       zoom: { scale: 1.26, ox: 44, oy: 48 },
@@ -47,8 +47,8 @@
     },
     {
       title: "5. Canlı İzleme, Süre & PC Taşıma",
-      start: 40,
-      end: 50,
+      start: 58.79,
+      end: 71.0,
       img: "/static/assets/guides/drawer.png",
       cursor: { x: 86, y: 74 },
       zoom: { scale: 1.28, ox: 85, oy: 65 },
@@ -57,8 +57,8 @@
     },
     {
       title: "6. USB, Wi-Fi & Güvenlik Alarmları",
-      start: 50,
-      end: 60,
+      start: 71.0,
+      end: 85.92,
       img: "/static/assets/guides/drawer.png",
       cursor: { x: 86, y: 44 },
       zoom: { scale: 1.32, ox: 86, oy: 44 },
@@ -287,6 +287,32 @@
   const $ = (sel) => document.querySelector(sel);
 
   let voiceAudio = null;
+  let audioDurations = {};
+  let dailyTimings = null;
+
+  fetch("/static/assets/audio/durations.json")
+    .then((r) => (r.ok ? r.json() : {}))
+    .then((d) => { audioDurations = d || {}; })
+    .catch(() => {});
+  fetch("/static/assets/audio/daily_chapters.json")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((t) => {
+      if (Array.isArray(t) && t.length === DAILY_CHAPTERS.length) {
+        dailyTimings = t;
+        t.forEach(([s, e], i) => {
+          DAILY_CHAPTERS[i].start = s;
+          DAILY_CHAPTERS[i].end = e;
+        });
+      }
+    })
+    .catch(() => {});
+
+  function getStepDuration(step, idx) {
+    const key = state.mode === "daily" ? `daily_${idx}` : `${state.guideId}_${idx}`;
+    const clipSec = Number(audioDurations[key] || 0);
+    const base = step?.duration || 6;
+    return clipSec > 0 ? Math.max(base, clipSec + 1.4) : Math.max(base, 7.5);
+  }
 
   function stopSpeech() {
     if (voiceAudio) {
@@ -310,14 +336,15 @@
 
   function speak() {
     stopSpeech();
-    if (!state.ttsEnabled) return;
+    if (!state.ttsEnabled || !state.playing) return;
     const url = currentAudioUrl();
     if (!url) return;
     try {
-      voiceAudio = new Audio(url);
-      voiceAudio.volume = 1.0;
-      voiceAudio.playbackRate = state.speed === 1.5 ? 1.25 : 1.0;
-      voiceAudio.play().catch(() => {});
+      const a = new Audio(url);
+      a.volume = 1.0;
+      a.playbackRate = state.speed === 1.5 ? 1.25 : 1.0;
+      voiceAudio = a;
+      a.play().catch(() => {});
     } catch {}
   }
 
@@ -363,7 +390,7 @@
             <span>✓ İzleme, USB &amp; Alarmlar</span>
           </div>
           <button id="gp-start-daily-btn" type="button" class="btn btn-cyan guide-start-btn">
-            ▶ Eğitimi Başlat (~60 sn)
+            ▶ Eğitimi Başlat (~85 sn)
           </button>
         </div>
 
@@ -574,8 +601,18 @@
       if (state.playing) vid.play().catch(() => {});
       else vid.pause();
     }
-    if (!state.playing) stopSpeech();
-    else state.lastTs = performance.now();
+    if (!state.playing) {
+      if (voiceAudio) try { voiceAudio.pause(); } catch {}
+    } else {
+      state.lastTs = performance.now();
+      if (state.ttsEnabled) {
+        if (voiceAudio && !voiceAudio.ended) {
+          voiceAudio.play().catch(() => {});
+        } else {
+          speak();
+        }
+      }
+    }
   }
 
   function tick(ts) {
@@ -583,7 +620,7 @@
     if (state.playing && state.started) {
       if (state.useVideo) {
         const vid = $("#gp-video");
-        const dur = vid.duration || 60;
+        const dur = vid.duration || 80;
         const t = vid.currentTime || 0;
         $("#gp-progress-fill").style.width = `${Math.min(100, (t / dur) * 100)}%`;
         const idx = state.steps.findIndex((c) => t >= c.start && t < c.end);
@@ -600,14 +637,18 @@
         const dt = Math.min(0.25, ((ts - state.lastTs) / 1000) * state.speed);
         state.lastTs = ts;
         const step = state.steps[state.stepIdx];
-        const stepDur = step?.duration || 5;
+        const stepDur = getStepDuration(step, state.stepIdx);
         state.elapsedInStep += dt;
-        const totalDur = state.steps.reduce((a, b) => a + (b.duration || 5), 0);
-        const before = state.steps.slice(0, state.stepIdx).reduce((a, b) => a + (b.duration || 5), 0);
-        const pct = Math.min(100, ((before + state.elapsedInStep) / totalDur) * 100);
+        const totalDur = state.steps.reduce((a, b, i) => a + getStepDuration(b, i), 0);
+        const before = state.steps.slice(0, state.stepIdx).reduce((a, b, i) => a + getStepDuration(b, i), 0);
+        const pct = Math.min(100, ((before + Math.min(state.elapsedInStep, stepDur)) / totalDur) * 100);
         $("#gp-progress-fill").style.width = `${pct}%`;
 
-        if (state.elapsedInStep >= stepDur) {
+        // Never advance while neural voiceover is still speaking!
+        const audioStillSpeaking =
+          state.ttsEnabled && voiceAudio && !voiceAudio.ended && !voiceAudio.paused;
+
+        if (state.elapsedInStep >= stepDur && !audioStillSpeaking) {
           if (state.stepIdx < state.steps.length - 1) {
             state.stepIdx += 1;
             state.elapsedInStep = 0;

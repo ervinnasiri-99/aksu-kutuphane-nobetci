@@ -169,8 +169,16 @@ export function GuideVideoModal({ guideId, onClose, compact = false }: GuideVide
   const [stepIdx, setStepIdx] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [progress, setProgress] = useState(0);
-  const [tts, setTts] = useState(false); // Muted by default, zero music!
+  const [tts, setTts] = useState(false); // Muted by default
+  const [durations, setDurations] = useState<Record<string, number>>({});
   const elapsedRef = useRef(0);
+
+  useEffect(() => {
+    fetch("./assets/audio/durations.json")
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((d) => setDurations(d || {}))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     setStepIdx(0);
@@ -182,25 +190,40 @@ export function GuideVideoModal({ guideId, onClose, compact = false }: GuideVide
 
   useEffect(() => {
     if (!guide || !guideId) return;
-    if (tts) playStudentVoice(guideId, stepIdx);
-    else stopTTS();
-  }, [guide, guideId, stepIdx, tts]);
+    if (tts && playing) playStudentVoice(guideId, stepIdx);
+    else if (!tts) stopTTS();
+    else if (!playing && studentVoiceAudio) {
+      try {
+        studentVoiceAudio.pause();
+      } catch {
+        // ignore
+      }
+    }
+  }, [guide, guideId, stepIdx, tts, playing]);
 
   useEffect(() => {
-    if (!guide || !playing) return;
+    if (!guide || !guideId || !playing) return;
     let raf = 0;
     let last = performance.now();
-    const total = guide.steps.reduce((acc, s) => acc + s.duration, 0);
+    const stepDur = (idx: number) => {
+      const clip = durations[`${guideId}_${idx}`] || 0;
+      const base = guide.steps[idx]?.duration || 6;
+      return clip > 0 ? Math.max(base, clip + 1.4) : Math.max(base, 7.5);
+    };
+    const total = guide.steps.reduce((acc, _, i) => acc + stepDur(i), 0);
 
     const loop = (now: number) => {
       const dt = Math.min(0.25, (now - last) / 1000);
       last = now;
       elapsedRef.current += dt;
-      const cur = guide.steps[stepIdx];
-      const before = guide.steps.slice(0, stepIdx).reduce((acc, s) => acc + s.duration, 0);
-      setProgress(Math.min(100, ((before + elapsedRef.current) / total) * 100));
+      const curDur = stepDur(stepIdx);
+      const before = guide.steps.slice(0, stepIdx).reduce((acc, _, i) => acc + stepDur(i), 0);
+      setProgress(Math.min(100, ((before + Math.min(elapsedRef.current, curDur)) / total) * 100));
 
-      if (elapsedRef.current >= (cur?.duration || 4.5)) {
+      const audioStillSpeaking =
+        tts && studentVoiceAudio && !studentVoiceAudio.ended && !studentVoiceAudio.paused;
+
+      if (elapsedRef.current >= curDur && !audioStillSpeaking) {
         elapsedRef.current = 0;
         if (stepIdx < guide.steps.length - 1) {
           setStepIdx((i) => i + 1);
@@ -214,7 +237,7 @@ export function GuideVideoModal({ guideId, onClose, compact = false }: GuideVide
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [guide, playing, stepIdx]);
+  }, [guide, guideId, playing, stepIdx, tts, durations]);
 
   if (!guide) return null;
   const step = guide.steps[stepIdx] || guide.steps[0];
