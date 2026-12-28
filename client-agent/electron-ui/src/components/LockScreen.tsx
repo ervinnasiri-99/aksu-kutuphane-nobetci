@@ -186,6 +186,8 @@ function computeNextBell(schedule: BellSchedule): string {
     ? schedule
     : day === 5
     ? schedule.friday || schedule.weekdays || []
+    : day === 1 || day === 2
+    ? schedule.mon_tue || schedule.weekdays || []
     : schedule.weekdays || [];
   if (!slots.length) return "";
   const curMins = now.getHours() * 60 + now.getMinutes();

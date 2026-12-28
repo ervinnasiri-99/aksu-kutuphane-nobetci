@@ -32,6 +32,7 @@ export interface BellSlot {
 export type BellSchedule =
   | BellSlot[]
   | {
+      mon_tue?: BellSlot[];
       weekdays: BellSlot[];
       friday: BellSlot[];
     };
@@ -60,7 +61,33 @@ export interface AgentState {
   vault_quota_bytes: number;
 }
 
-export const DEFAULT_BELL_SCHEDULE: { weekdays: BellSlot[]; friday: BellSlot[] } = {
+export const DEFAULT_BELL_SCHEDULE: {
+  mon_tue: BellSlot[];
+  weekdays: BellSlot[];
+  friday: BellSlot[];
+} = {
+  mon_tue: [
+    { label: "1. Ders", time: "08:15" },
+    { label: "1. Teneffüs", time: "08:55" },
+    { label: "2. Ders", time: "09:05" },
+    { label: "2. Teneffüs", time: "09:45" },
+    { label: "3. Ders", time: "09:55" },
+    { label: "3. Teneffüs", time: "10:35" },
+    { label: "4. Ders", time: "10:45" },
+    { label: "4. Teneffüs", time: "11:25" },
+    { label: "5. Ders", time: "11:35" },
+    { label: "Öğle Arası", time: "12:15" },
+    { label: "6. Ders", time: "13:00" },
+    { label: "6. Teneffüs", time: "13:40" },
+    { label: "7. Ders", time: "13:50" },
+    { label: "7. Teneffüs", time: "14:30" },
+    { label: "8. Ders", time: "14:40" },
+    { label: "8. Teneffüs", time: "15:20" },
+    { label: "9. Ders", time: "15:30" },
+    { label: "9. Teneffüs", time: "16:10" },
+    { label: "10. Ders", time: "16:20" },
+    { label: "Çıkış Zili", time: "17:00" },
+  ],
   weekdays: [
     { label: "1. Ders", time: "08:15" },
     { label: "1. Teneffüs", time: "08:55" },
