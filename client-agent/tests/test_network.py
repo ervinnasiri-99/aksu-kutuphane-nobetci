@@ -54,6 +54,7 @@ def test_discover():
 
 def test_websocket_reconnect(monkeypatch):
     monkeypatch.setattr(ws_client, "HEARTBEAT", 0.25)
+    monkeypatch.setattr(ws_client, "run_cleanup", lambda **kw: (True, "mock cleanup"))
     packets = queue.Queue()
 
     def handle(ws):

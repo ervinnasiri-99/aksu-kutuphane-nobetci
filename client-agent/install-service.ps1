@@ -25,6 +25,7 @@ if (-not (Test-Path ".venv\Scripts\python.exe")) { python -m venv .venv }
 [Environment]::SetEnvironmentVariable("AKSU_AGENT_SECRET", $null, "Machine")
 [Environment]::SetEnvironmentVariable("AKSU_EMERGENCY_PIN", $null, "Machine")
 [Environment]::SetEnvironmentVariable("AKSU_ALLOW_INSECURE", "1", "Machine")
+[Environment]::SetEnvironmentVariable("AKSU_ALLOW_CLEANUP", "1", "Machine")
 
 # PBKDF2-SHA256 (120.000 iterasyon) ile Acil PIN ozeti uret ve ACL korumali secret.json'a yaz
 $saltBytes = New-Object byte[] 16

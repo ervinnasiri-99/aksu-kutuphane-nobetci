@@ -1,6 +1,7 @@
 """Gün sonu öğrenci ortamı temizliği (güvenlik kilitli: yalnızca Windows öğrenci profili veya açık target_home)."""
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -82,9 +83,17 @@ def run_cleanup(
     clear_browsers: bool = True,
     target_home: Optional[Path] = None,
 ) -> Tuple[bool, str]:
-    # HARD SAFETY GUARD: On non-Windows (Linux/macOS dev/CI), never touch real Path.home() unless target_home is explicitly passed!
-    if sys.platform != "win32" and target_home is None:
-        return True, "Temizlik simüle edildi (Windows dışı ortamda gerçek kullanıcı dizinine dokunulmadı)."
+    # HARD SAFETY GUARD:
+    # 1. Never touch real Path.home() on non-Windows unless target_home is explicitly passed.
+    # 2. On Windows, NEVER touch real Path.home() unless running as the dedicated 'Ogrenci'
+    #    kiosk account AND AKSU_ALLOW_CLEANUP=1 is explicitly set (protects dev/admin PCs!).
+    if target_home is None:
+        if sys.platform != "win32":
+            return True, "Temizlik simüle edildi (Windows dışı ortamda gerçek kullanıcı dizinine dokunulmadı)."
+        win_user = (os.environ.get("USERNAME") or Path.home().name or "").strip().lower()
+        allow_env = os.environ.get("AKSU_ALLOW_CLEANUP", "").strip().lower() in ("1", "true", "yes")
+        if win_user != "ogrenci" or not allow_env:
+            return True, f"Güvenlik kilidi: '{win_user}' kullanıcısında gerçek klasör temizliği engellendi."
 
     home = Path(target_home) if target_home else Path.home()
     folders: List[str] = list(clear_folders) if clear_folders is not None else ["Desktop", "Downloads", "Documents"]
