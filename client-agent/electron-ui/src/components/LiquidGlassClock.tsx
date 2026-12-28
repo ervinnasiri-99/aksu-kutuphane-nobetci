@@ -18,23 +18,23 @@ const CLOCK_THEMES: Record<
 > = {
   twilight: {
     clockGrad:
-      "linear-gradient(180deg, rgba(255, 236, 204, 0.90) 0%, rgba(255, 198, 136, 0.80) 58%, rgba(235, 146, 82, 0.66) 100%)",
-    clockShadow: "drop-shadow(0 10px 30px rgba(32, 18, 12, 0.34))",
-    dateColor: "rgba(255, 232, 196, 0.90)",
-    clockTop: "18.5%",
+      "linear-gradient(180deg, rgba(255, 208, 148, 0.62) 0%, rgba(232, 152, 84, 0.50) 58%, rgba(188, 108, 52, 0.36) 100%)",
+    clockShadow: "drop-shadow(0 8px 26px rgba(28, 16, 10, 0.24))",
+    dateColor: "rgba(255, 226, 186, 0.88)",
+    clockTop: "25%",
     clockLeft: "50%",
-    clockSize: "clamp(120px, 20.5vw, 285px)",
-    dateTop: "13%",
+    clockSize: "clamp(124px, 21.5vw, 298px)",
+    dateTop: "19.5%",
   },
   day: {
     clockGrad:
-      "linear-gradient(180deg, rgba(26, 44, 70, 0.78) 0%, rgba(52, 78, 112, 0.68) 58%, rgba(76, 102, 134, 0.54) 100%)",
+      "linear-gradient(180deg, rgba(26, 44, 70, 0.76) 0%, rgba(52, 78, 112, 0.64) 58%, rgba(76, 102, 134, 0.48) 100%)",
     clockShadow: "drop-shadow(0 8px 26px rgba(255, 255, 255, 0.28))",
     dateColor: "rgba(24, 42, 68, 0.88)",
-    clockTop: "17.5%",
+    clockTop: "24%",
     clockLeft: "55%",
     clockSize: "clamp(128px, 22.5vw, 310px)",
-    dateTop: "12%",
+    dateTop: "18.5%",
   },
 };
 
