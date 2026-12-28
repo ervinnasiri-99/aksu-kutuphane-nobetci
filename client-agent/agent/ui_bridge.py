@@ -68,7 +68,7 @@ class ElectronUIBridge:
         self._feedback = ""
         self._school_announcement = ""
         self._school_news: list[Dict[str, str]] = []
-        self._bell_schedule: list[Dict[str, str]] = []
+        self._bell_schedule: Any = {}
         self._vault_used_bytes = 0
         self._vault_quota_bytes = 50 * 1024 * 1024
         self._server = None
@@ -300,7 +300,7 @@ class ElectronUIBridge:
                 self._school_announcement = str(msg.get("school_announcement") or "")
             if isinstance(msg.get("school_news"), list):
                 self._school_news = msg["school_news"]
-            if isinstance(msg.get("bell_schedule"), list):
+            if isinstance(msg.get("bell_schedule"), (list, dict)):
                 self._bell_schedule = msg["bell_schedule"]
             if msg.get("vault_used_bytes") is not None:
                 self._vault_used_bytes = int(msg.get("vault_used_bytes") or 0)

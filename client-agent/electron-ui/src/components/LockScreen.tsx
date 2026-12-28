@@ -8,7 +8,7 @@ import {
 } from "@/components/liquid-glass";
 import { GlassInput } from "@/components/liquid-glass/glass-input";
 import { LiquidGlassClock } from "@/components/LiquidGlassClock";
-import type { AgentState, BellSlot, SchoolNewsItem, WallpaperKey } from "@/types";
+import type { AgentState, BellSchedule, BellSlot, SchoolNewsItem, WallpaperKey } from "@/types";
 
 const THEME_CONFIG: Record<
   WallpaperKey,
@@ -177,11 +177,19 @@ const SessionDock = memo(function SessionDock({
   );
 });
 
-function computeNextBell(schedule: BellSlot[]): string {
-  if (!schedule || !schedule.length) return "";
+function computeNextBell(schedule: BellSchedule): string {
+  if (!schedule) return "";
   const now = new Date();
+  const day = now.getDay(); // 0=Sun, 5=Fri, 6=Sat
+  if (day === 0 || day === 6) return "Hafta sonu";
+  const slots: BellSlot[] = Array.isArray(schedule)
+    ? schedule
+    : day === 5
+    ? schedule.friday || schedule.weekdays || []
+    : schedule.weekdays || [];
+  if (!slots.length) return "";
   const curMins = now.getHours() * 60 + now.getMinutes();
-  for (const slot of schedule) {
+  for (const slot of slots) {
     const [hh, mm] = String(slot.time || "").split(":").map(Number);
     if (!Number.isFinite(hh) || !Number.isFinite(mm)) continue;
     const slotMins = hh * 60 + mm;
@@ -200,7 +208,7 @@ const BellCountdownPill = memo(function BellCountdownPill({
   schedule,
   pillClass,
 }: {
-  schedule: BellSlot[];
+  schedule: BellSchedule;
   pillClass: string;
 }) {
   const [text, setText] = useState(() => computeNextBell(schedule));

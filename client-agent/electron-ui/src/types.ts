@@ -29,6 +29,13 @@ export interface BellSlot {
   time: string; // "HH:MM"
 }
 
+export type BellSchedule =
+  | BellSlot[]
+  | {
+      weekdays: BellSlot[];
+      friday: BellSlot[];
+    };
+
 export interface AgentState {
   mode: "setup" | "demo" | "live";
   pc_id: string;
@@ -48,29 +55,53 @@ export interface AgentState {
   drives: string[];
   school_announcement: string;
   school_news: SchoolNewsItem[];
-  bell_schedule: BellSlot[];
+  bell_schedule: BellSchedule;
   vault_used_bytes: number;
   vault_quota_bytes: number;
 }
 
-export const DEFAULT_BELL_SCHEDULE: BellSlot[] = [
-  { label: "1. Ders", time: "08:30" },
-  { label: "1. Teneffüs", time: "09:10" },
-  { label: "2. Ders", time: "09:20" },
-  { label: "2. Teneffüs", time: "10:00" },
-  { label: "3. Ders", time: "10:10" },
-  { label: "3. Teneffüs", time: "10:50" },
-  { label: "4. Ders", time: "11:00" },
-  { label: "4. Teneffüs", time: "11:40" },
-  { label: "5. Ders", time: "11:50" },
-  { label: "Öğle Arası", time: "12:30" },
-  { label: "6. Ders", time: "13:15" },
-  { label: "6. Teneffüs", time: "13:55" },
-  { label: "7. Ders", time: "14:05" },
-  { label: "7. Teneffüs", time: "14:45" },
-  { label: "8. Ders", time: "14:55" },
-  { label: "Çıkış Zili", time: "15:35" },
-];
+export const DEFAULT_BELL_SCHEDULE: { weekdays: BellSlot[]; friday: BellSlot[] } = {
+  weekdays: [
+    { label: "1. Ders", time: "08:15" },
+    { label: "1. Teneffüs", time: "08:55" },
+    { label: "2. Ders", time: "09:05" },
+    { label: "2. Teneffüs", time: "09:45" },
+    { label: "3. Ders", time: "09:55" },
+    { label: "3. Teneffüs", time: "10:35" },
+    { label: "4. Ders", time: "10:45" },
+    { label: "4. Teneffüs", time: "11:25" },
+    { label: "5. Ders", time: "11:35" },
+    { label: "Öğle Arası", time: "12:15" },
+    { label: "6. Ders", time: "13:00" },
+    { label: "6. Teneffüs", time: "13:40" },
+    { label: "7. Ders", time: "13:50" },
+    { label: "7. Teneffüs", time: "14:30" },
+    { label: "8. Ders", time: "14:40" },
+    { label: "8. Teneffüs", time: "15:20" },
+    { label: "9. Ders", time: "15:30" },
+    { label: "Çıkış Zili", time: "16:10" },
+  ],
+  friday: [
+    { label: "1. Ders", time: "08:15" },
+    { label: "1. Teneffüs", time: "08:55" },
+    { label: "2. Ders", time: "09:05" },
+    { label: "2. Teneffüs", time: "09:45" },
+    { label: "3. Ders", time: "09:50" },
+    { label: "3. Teneffüs", time: "10:30" },
+    { label: "4. Ders", time: "10:35" },
+    { label: "4. Teneffüs", time: "11:15" },
+    { label: "5. Ders", time: "11:20" },
+    { label: "5. Teneffüs", time: "12:00" },
+    { label: "6. Ders", time: "12:05" },
+    { label: "Öğle Arası (Cuma)", time: "12:45" },
+    { label: "7. Ders", time: "13:50" },
+    { label: "7. Teneffüs", time: "14:30" },
+    { label: "8. Ders", time: "14:40" },
+    { label: "8. Teneffüs", time: "15:20" },
+    { label: "9. Ders", time: "15:30" },
+    { label: "Çıkış Zili", time: "16:10" },
+  ],
+};
 
 export const INITIAL_STATE: AgentState = {
   mode: "demo",
