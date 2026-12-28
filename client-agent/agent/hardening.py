@@ -2,20 +2,24 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import hmac
+import json
 import logging
 import os
 import sys
 import threading
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Dict, Optional
 
 TASKMGR_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Policies\System"
 DATA_DIR = Path(os.environ.get("AKSU_DATA_DIR", r"C:\ProgramData\AksuKutuphane"))
 CLEAN_EXIT_SENTINEL = Path(os.environ.get("AKSU_CLEAN_EXIT_FILE", str(DATA_DIR / "clean_exit.flag")))
+SECRET_CONFIG_PATH = Path(os.environ.get("AKSU_SECRET_FILE", str(DATA_DIR / "secret.json")))
 LOG_PATH = DATA_DIR / "agent.log"
 
 _log = logging.getLogger("aksu.hardening")
+_synced_pin_hash: str = ""
 
 
 def _setup_log() -> None:
@@ -31,9 +35,64 @@ def _setup_log() -> None:
         pass
 
 
-def verify_emergency_pin(candidate: str) -> bool:
+def load_agent_secret_config(path: Optional[Path] = None) -> Dict[str, Any]:
+    target = Path(path) if path is not None else SECRET_CONFIG_PATH
+    try:
+        if target.exists():
+            data = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def get_agent_secret(path: Optional[Path] = None) -> str:
+    env_val = os.environ.get("AKSU_AGENT_SECRET", "").strip()
+    if env_val:
+        return env_val
+    return str(load_agent_secret_config(path).get("agent_secret") or "").strip()
+
+
+def set_synced_pin_hash(pin_hash: str, path: Optional[Path] = None) -> None:
+    global _synced_pin_hash
+    cleaned = (pin_hash or "").strip()
+    if not cleaned.startswith("pbkdf2_sha256$"):
+        return
+    _synced_pin_hash = cleaned
+    target = Path(path) if path is not None else SECRET_CONFIG_PATH
+    try:
+        cfg = load_agent_secret_config(target)
+        if cfg.get("emergency_pin_hash") != cleaned:
+            cfg["emergency_pin_hash"] = cleaned
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _verify_pbkdf2_hash(candidate: str, stored: str) -> bool:
+    try:
+        algo, salt_hex, expected_hex = stored.split("$", 2)
+        if algo != "pbkdf2_sha256":
+            return False
+        dk = hashlib.pbkdf2_hmac("sha256", candidate.encode("utf-8"), bytes.fromhex(salt_hex), 120_000).hex()
+        return hmac.compare_digest(dk, expected_hex)
+    except Exception:
+        return False
+
+
+def verify_emergency_pin(candidate: str, secret_path: Optional[Path] = None) -> bool:
+    cand = (candidate or "").strip()
+    if not cand:
+        return False
+    # 1. Prefer server-synced PBKDF2 hash (in-memory or persisted in ACL-protected secret.json)
+    pin_hash = _synced_pin_hash or str(load_agent_secret_config(secret_path).get("emergency_pin_hash") or "").strip()
+    if pin_hash:
+        return _verify_pbkdf2_hash(cand, pin_hash)
+    # 2. Fallback for local dev/offline mode before first sync
     expected = os.environ.get("AKSU_EMERGENCY_PIN", "2026").strip()
-    return bool(expected) and hmac.compare_digest((candidate or "").strip(), expected)
+    return bool(expected) and hmac.compare_digest(cand, expected)
 
 
 def write_clean_exit_flag() -> None:

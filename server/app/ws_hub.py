@@ -3,12 +3,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from typing import Any, Dict, List, Set
 
 from fastapi import WebSocket
 
 from .config import DISCOVERY_PORT, HTTP_PORT, IS_VERCEL, SCHOOL_NAME
-from .db import Database
+from .db import Database, VAULT_MAX_TOTAL_BYTES
+from .school_feed import get_school_news
 
 log = logging.getLogger("aksu.hub")
 
@@ -82,10 +84,14 @@ class Hub:
             self._udp_transport.close()
 
     async def _ticker_loop(self) -> None:
+        last_tick = time.monotonic()
         while True:
             await asyncio.sleep(3)
+            now_m = time.monotonic()
+            elapsed = max(1, int(round(now_m - last_tick)))
+            last_tick = now_m
             try:
-                events = await asyncio.to_thread(self.db.tick_active_sessions)
+                events = await asyncio.to_thread(self.db.tick_active_sessions, elapsed)
                 for s in events["warn_5m"]:
                     await self.send_to_agent(s["pc_id"], {
                         "type": "show_message",
@@ -142,7 +148,25 @@ class Hub:
         if not pc:
             return
         settings = await asyncio.to_thread(self.db.get_settings)
+        news = await asyncio.to_thread(get_school_news, 6)
         sess = pc.get("session")
+        vault_used = 0
+        if sess and sess.get("student_no"):
+            st = await asyncio.to_thread(self.db.get_student_by_no, sess["student_no"])
+            if st:
+                vault_used = int(st.get("vault_used_bytes") or 0)
+        common_extra = {
+            "banned_apps": settings.get("banned_apps", []),
+            "tamper_exempt_tools": settings.get("tamper_exempt_tools", []),
+            "allowed_wifis": settings.get("allowed_wifis", ["FATIH", "f@tih", "MEB"]),
+            "library_rules": settings.get("library_rules", []),
+            "school_announcement": settings.get("school_announcement", ""),
+            "school_news": news,
+            "bell_schedule": settings.get("bell_schedule", []),
+            "emergency_pin_hash": settings.get("emergency_pin_hash", ""),
+            "vault_used_bytes": vault_used,
+            "vault_quota_bytes": VAULT_MAX_TOTAL_BYTES,
+        }
         if sess and sess["status"] in ("active", "paused"):
             payload = {
                 "type": "session_state",
@@ -156,9 +180,7 @@ class Hub:
                 "ends_at": sess["ends_at"],
                 "usb_write_enabled": bool(pc["usb_write_enabled"]),
                 "usb_write_until": pc.get("usb_write_until"),
-                "banned_apps": settings.get("banned_apps", []),
-                "allowed_wifis": settings.get("allowed_wifis", ["FATIH", "f@tih", "MEB"]),
-                "library_rules": settings.get("library_rules", []),
+                **common_extra,
             }
         else:
             payload = {
@@ -173,9 +195,7 @@ class Hub:
                 "ends_at": None,
                 "usb_write_enabled": False,
                 "usb_write_until": None,
-                "banned_apps": settings.get("banned_apps", []),
-                "allowed_wifis": settings.get("allowed_wifis", ["FATIH", "f@tih", "MEB"]),
-                "library_rules": settings.get("library_rules", []),
+                **common_extra,
             }
         await self.send_to_agent(pc_id, payload)
 

@@ -14,10 +14,12 @@ from websockets.sync.client import connect
 
 from . import VERSION
 from .cleanup import run_cleanup
+from .hardening import set_synced_pin_hash
 from .power import enforce_banned_apps, execute_power, kill_process, list_user_processes
 from .profile_vault import http_base_from_ws, sync_down, sync_up_and_wipe
 from .screen_share import ScreenStreamer
-from .usb_guard import enforce_usb_no_exec, set_usb_write_protect
+from .tamper_detector import TamperDetector
+from .usb_guard import set_usb_write_protect
 from .wifi_guard import disconnect_wifi, get_connected_wifi, is_ssid_allowed, list_visible_wifis
 
 HEARTBEAT = 5
@@ -93,6 +95,7 @@ class Client:
         self.locked = True
         self.usb_write_enabled = False
         self.banned_apps = []
+        self.tamper_exempt_tools = []
         self.allowed_wifis = ["FATIH", "f@tih", "MEB"]
         self.session_approved_wifis = set()
         self._last_wifi_alert = {}
@@ -101,6 +104,7 @@ class Client:
         self._cached_wifi_conn = None
         self._cached_procs = []
         self._pending_tamper = str(initial_tamper or "").strip()
+        self._detector = TamperDetector()
         self._ws_lock = threading.Lock()
         self._streamer = None
         self._telemetry_thread = threading.Thread(target=self._telemetry_loop, daemon=True)
@@ -172,9 +176,15 @@ class Client:
                     raise TimeoutError
                 if synced and now >= next_beat:
                     self._beat_count += 1
-                    if not self.locked:
-                        enforce_banned_apps(self.banned_apps)
-                        enforce_usb_no_exec()
+                    tamper_hit = self._detector.run_all(
+                        locked=self.locked,
+                        usb_write_enabled=self.usb_write_enabled,
+                        banned_apps=self.banned_apps,
+                        exempt_tools=self.tamper_exempt_tools,
+                    )
+                    if tamper_hit:
+                        self.send(ws, tamper_hit)
+                        self.emit("message", tamper_hit)
                     wifi_conn = self._cached_wifi_conn
                     wifi_ssid = wifi_conn["ssid"] if wifi_conn else ""
                     if wifi_ssid and not is_ssid_allowed(wifi_ssid, self.allowed_wifis, self.session_approved_wifis):
@@ -229,7 +239,10 @@ class Client:
                     synced = True
                     self.emit("online", outbox)
                 if kind == "session_state":
+                    if msg.get("emergency_pin_hash"):
+                        set_synced_pin_hash(str(msg["emergency_pin_hash"]))
                     self.banned_apps = msg.get("banned_apps") or []
+                    self.tamper_exempt_tools = msg.get("tamper_exempt_tools") or []
                     if isinstance(msg.get("allowed_wifis"), list):
                         self.allowed_wifis = msg["allowed_wifis"]
                     self.usb_write_enabled = bool(msg.get("usb_write_enabled", False))
@@ -300,8 +313,9 @@ class Client:
                                 pass
                     threading.Thread(target=_take_snap, daemon=True).start()
                 elif kind == "remote_input":
-                    from .remote_control import handle_remote_input
-                    handle_remote_input(msg)
+                    if self._streamer and self._streamer.active:
+                        from .remote_control import handle_remote_input
+                        handle_remote_input(msg)
                 elif kind == "voice_audio":
                     from .remote_control import play_voice_chunk
                     play_voice_chunk(str(msg.get("wav_b64") or ""))

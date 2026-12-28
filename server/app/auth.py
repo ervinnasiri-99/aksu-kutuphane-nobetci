@@ -5,12 +5,53 @@ import hashlib
 import hmac
 import json
 import os
+import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from fastapi import Depends, HTTPException, Request, status
 
 from .config import TOKEN_SECRET
+
+_LOGIN_LOCK = threading.Lock()
+_LOGIN_ATTEMPTS: Dict[str, Tuple[int, float]] = {}  # key -> (fail_count, locked_until_monotonic)
+LOGIN_MAX_FAILS = 5
+LOGIN_LOCKOUT_SECONDS = 300.0
+
+
+def check_login_rate_limit(key: str) -> None:
+    now = time.monotonic()
+    with _LOGIN_LOCK:
+        fails, locked_until = _LOGIN_ATTEMPTS.get(key, (0, 0.0))
+        if locked_until > now:
+            wait_sec = int(locked_until - now) + 1
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Çok fazla hatalı giriş denemesi. {wait_sec} saniye sonra tekrar deneyin.",
+            )
+        if locked_until and locked_until <= now:
+            _LOGIN_ATTEMPTS.pop(key, None)
+
+
+def record_login_failure(key: str) -> None:
+    now = time.monotonic()
+    with _LOGIN_LOCK:
+        fails, _ = _LOGIN_ATTEMPTS.get(key, (0, 0.0))
+        fails += 1
+        if fails >= LOGIN_MAX_FAILS:
+            _LOGIN_ATTEMPTS[key] = (0, now + LOGIN_LOCKOUT_SECONDS)
+        else:
+            _LOGIN_ATTEMPTS[key] = (fails, 0.0)
+
+
+def clear_login_failures(key: str) -> None:
+    with _LOGIN_LOCK:
+        _LOGIN_ATTEMPTS.pop(key, None)
+
+
+def reset_login_rate_limits() -> None:
+    with _LOGIN_LOCK:
+        _LOGIN_ATTEMPTS.clear()
 
 
 def hash_password(password: str, salt: Optional[str] = None) -> str:

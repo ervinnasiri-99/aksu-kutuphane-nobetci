@@ -13,7 +13,7 @@ def _scalar(row: Any) -> Any:
 
 
 def get_analytics_summary(db: Database, days: int = 30) -> Dict[str, Any]:
-    since = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+    since = (datetime.now().astimezone() - timedelta(days=days)).isoformat(timespec="seconds")
     with db.connect() as conn:
         total_sessions = _scalar(conn.execute("SELECT COUNT(*) AS c FROM sessions WHERE started_at >= ?", (since,)).fetchone())
         total_students = _scalar(conn.execute("SELECT COUNT(*) AS c FROM students").fetchone())

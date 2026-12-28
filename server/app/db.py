@@ -317,6 +317,7 @@ class Database:
             defaults = {
                 "school_name": SCHOOL_NAME,
                 "emergency_pin": "2026",
+                "emergency_pin_hash": hash_password("2026"),
                 "banned_apps": ["steam.exe", "epicgameslauncher.exe", "valorant.exe", "riotclientservices.exe", "robloxplayerbeta.exe", "cs2.exe"],
                 "library_rules": [
                     "Bilgisayarlar yalnızca ders, araştırma ve ödev amaçlı kullanılabilir.",
@@ -331,6 +332,26 @@ class Database:
                 ],
                 "usb_default_readonly": True,
                 "screen_watch_notice_seconds": 3,
+                "school_announcement": "",
+                "tamper_exempt_tools": [],
+                "bell_schedule": [
+                    {"label": "1. Ders", "time": "08:30"},
+                    {"label": "1. Teneffüs", "time": "09:10"},
+                    {"label": "2. Ders", "time": "09:20"},
+                    {"label": "2. Teneffüs", "time": "10:00"},
+                    {"label": "3. Ders", "time": "10:10"},
+                    {"label": "3. Teneffüs", "time": "10:50"},
+                    {"label": "4. Ders", "time": "11:00"},
+                    {"label": "4. Teneffüs", "time": "11:40"},
+                    {"label": "5. Ders", "time": "11:50"},
+                    {"label": "Öğle Arası", "time": "12:30"},
+                    {"label": "6. Ders", "time": "13:15"},
+                    {"label": "6. Teneffüs", "time": "13:55"},
+                    {"label": "7. Ders", "time": "14:05"},
+                    {"label": "7. Teneffüs", "time": "14:45"},
+                    {"label": "8. Ders", "time": "14:55"},
+                    {"label": "Çıkış Zili", "time": "15:35"},
+                ],
             }
             for k, v in defaults.items():
                 conn.execute(
@@ -366,11 +387,26 @@ class Database:
     def get_settings(self) -> Dict[str, Any]:
         with self.connect() as conn:
             rows = conn.execute("SELECT key, value_json FROM settings").fetchall()
-            return {r["key"]: json.loads(r["value_json"]) for r in rows}
+            data = {r["key"]: json.loads(r["value_json"]) for r in rows}
+            if data.get("emergency_pin") and not data.get("emergency_pin_hash"):
+                pin_hash = hash_password(str(data["emergency_pin"]).strip())
+                conn.execute(
+                    "INSERT INTO settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                    ("emergency_pin_hash", json.dumps(pin_hash, ensure_ascii=False)),
+                )
+                data["emergency_pin_hash"] = pin_hash
+            return data
 
     def update_settings(self, updates: Dict[str, Any]) -> Dict[str, Any]:
+        clean_updates = dict(updates)
+        clean_updates.pop("emergency_pin_hash", None)
+        if "emergency_pin" in clean_updates:
+            pin_val = str(clean_updates["emergency_pin"] or "").strip()
+            clean_updates["emergency_pin"] = pin_val
+            if pin_val:
+                clean_updates["emergency_pin_hash"] = hash_password(pin_val)
         with self.connect() as conn:
-            for k, v in updates.items():
+            for k, v in clean_updates.items():
                 conn.execute(
                     "INSERT INTO settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
                     (k, json.dumps(v, ensure_ascii=False)),
@@ -950,14 +986,15 @@ class Database:
             row = conn.execute("SELECT * FROM sessions WHERE id = ?", (sess["id"],)).fetchone()
             return dict(row)
 
-    def tick_active_sessions(self) -> Dict[str, List[Dict[str, Any]]]:
-        """Decrement active timed sessions by 1 second; return events to dispatch."""
+    def tick_active_sessions(self, elapsed_seconds: int = 1) -> Dict[str, List[Dict[str, Any]]]:
+        """Decrement active timed sessions by elapsed_seconds; return events to dispatch."""
+        step = max(1, int(elapsed_seconds))
         events: Dict[str, List[Dict[str, Any]]] = {"warn_5m": [], "warn_1m": [], "expired": [], "usb_expired": []}
         now = now_iso()
         with self.connect() as conn:
             rows = conn.execute("SELECT * FROM sessions WHERE status = 'active' AND unlimited = 0").fetchall()
             for r in rows:
-                rem = max(0, int(r["remaining_seconds"]) - 1)
+                rem = max(0, int(r["remaining_seconds"]) - step)
                 if rem == 0:
                     conn.execute("UPDATE sessions SET remaining_seconds = 0, status = 'expired_locked' WHERE id = ?", (r["id"],))
                     conn.execute("UPDATE pcs SET locked = 1 WHERE pc_id = ?", (r["pc_id"],))

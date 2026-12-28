@@ -5,12 +5,14 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.auth import reset_login_rate_limits
 from app.config import AGENT_SECRET
 from app.main import create_app
 
 
 @pytest.fixture()
 def client(tmp_path: Path):
+    reset_login_rate_limits()
     app = create_app(str(tmp_path / "test.db"))
     with TestClient(app) as c:
         yield c
@@ -73,20 +75,28 @@ def test_session_lifecycle_and_roaming(client: TestClient):
 
 def test_agent_ws_requests_usb_and_tamper(client: TestClient):
     duty_hdr = _login(client, "nobetci", "nobetci2026")
+    # Register student with password before requesting session
+    r_st = client.post(
+        "/api/students",
+        json={"student_no": "696", "full_name": "Hasan Hüseyin Varol", "class_name": "9-A", "password": "test1234"},
+        headers=duty_hdr,
+    )
+    assert r_st.status_code == 200
 
     with client.websocket_connect(f"/ws/agent/PC-03?token={AGENT_SECRET}") as ws:
-        # Initial state push (must never leak emergency_pin, must include usb_write_until)
+        # Initial state push (must never leak plaintext emergency_pin, sends hash instead)
         init_msg = ws.receive_json()
         assert init_msg["type"] == "session_state"
         assert init_msg["status"] == "locked"
         assert "emergency_pin" not in init_msg
+        assert init_msg.get("emergency_pin_hash", "").startswith("pbkdf2_sha256$")
         assert "usb_write_until" in init_msg
 
         ws.send_json({"type": "register", "hostname": "PC-03", "mac": "AA:BB:CC:DD:EE:03", "os": "Windows 11 Pro"})
         assert ws.receive_json()["type"] == "session_state"
 
-        # Student requests session from lock screen
-        ws.send_json({"type": "session_request", "student_no": "696", "student_name": "Hasan Hüseyin Varol", "class_name": "9-A", "requested_minutes": 40})
+        # Student requests session from lock screen with valid password
+        ws.send_json({"type": "session_request", "student_no": "696", "password": "test1234", "requested_minutes": 40})
         notifs = client.get("/api/notifications?status=pending", headers=duty_hdr).json()["notifications"]
         assert len(notifs) == 1
         assert notifs[0]["type"] == "session_request"
@@ -153,3 +163,67 @@ def test_real_eokul_xls_import_if_ventoy_mounted(client: TestClient):
     assert body["added"] >= 10
     students = client.get("/api/students?q=ERGENEKON", headers=admin_hdr).json()["students"]
     assert any(s["class_name"] == "9-A" for s in students)
+
+
+def test_security_fixes_pin_leak_rate_limit_and_timer(client: TestClient):
+    admin_hdr = _login(client, "ogretmen", "aksu2026")
+    duty_hdr = _login(client, "nobetci", "nobetci2026")
+
+    # Duty operator must never receive emergency_pin or emergency_pin_hash
+    duty_settings = client.get("/api/settings", headers=duty_hdr).json()["settings"]
+    assert "emergency_pin" not in duty_settings
+    assert "emergency_pin_hash" not in duty_settings
+
+    # Admin operator can still view emergency_pin
+    admin_settings = client.get("/api/settings", headers=admin_hdr).json()["settings"]
+    assert admin_settings.get("emergency_pin") == "2026"
+    assert "emergency_pin_hash" not in admin_settings
+
+    # Timer tick must decrement by exact elapsed_seconds (not always 1)
+    client.post(
+        "/api/pcs/PC-05/session/start",
+        json={"student_no": "701", "student_name": "Test Ogrenci", "class_name": "11-A", "duration_minutes": 10},
+        headers=duty_hdr,
+    )
+    client.app.state.db.tick_active_sessions(elapsed_seconds=3)
+    pc5 = client.app.state.db.get_pc("PC-05")
+    assert pc5["session"]["remaining_seconds"] == 597
+
+    # Operator login brute-force rate limit (5 fails -> 429)
+    for _ in range(5):
+        r = client.post("/api/auth/login", json={"username": "ogretmen", "password": "wrong"})
+        assert r.status_code == 401
+    r_locked = client.post("/api/auth/login", json={"username": "ogretmen", "password": "aksu2026"})
+    assert r_locked.status_code == 429
+    reset_login_rate_limits()
+
+
+def test_tamper_evidence_and_help_request(client: TestClient):
+    duty_hdr = _login(client, "nobetci", "nobetci2026")
+    with client.websocket_connect(f"/ws/agent/PC-06?token={AGENT_SECRET}") as ws:
+        init_msg = ws.receive_json()
+        assert "bell_schedule" in init_msg
+        assert "school_news" in init_msg
+        assert "vault_quota_bytes" in init_msg
+
+        ws.send_json({
+            "type": "tamper_alert",
+            "event": "clock_tamper",
+            "detail": "Sistem saati geri alındı",
+            "student_name": "Ali Test",
+            "evidence_b64": "/9j/4AAQSkZJRgABAQAAAQABAAD/",
+        })
+        ws.send_json({
+            "type": "help_request",
+            "category": "Klavye/Fare",
+            "detail": "Fare çalışmıyor",
+            "student_name": "Ali Test",
+        })
+        ws.send_json({"type": "register", "hostname": "PC-06", "mac": "AA:BB:CC:DD:EE:06", "os": "Windows 11"})
+        ws.receive_json()  # wait for server to finish processing queued WS messages
+        notifs = client.get("/api/notifications?status=pending", headers=duty_hdr).json()["notifications"]
+        by_type = {n["type"]: n for n in notifs}
+        assert "tamper_alert" in by_type
+        assert by_type["tamper_alert"]["payload"].get("evidence_b64") == "/9j/4AAQSkZJRgABAQAAAQABAAD/"
+        assert "help_request" in by_type
+        assert "Klavye/Fare" in by_type["help_request"]["title"]

@@ -39,3 +39,5 @@ pxe-deploy/lan-share/
 node_modules/
 .vercel/
 desktop-app/electron/dist/
+client-agent/electron-ui/dist/
+client-agent/electron-ui/dist-electron/

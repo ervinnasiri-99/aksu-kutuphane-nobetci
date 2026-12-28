@@ -230,7 +230,7 @@ function openSessionModal(mode = "start", pcId = null) {
 
   $("#ms-title").textContent = mode === "extend" ? "Süre Ekle" : "Yeni Oturum Başlat";
   $("#ms-subtitle").textContent = `${targetPc} • ${mode === "extend" ? "Aktif Oturum" : "Oturum Aç"}`;
-  $("#ms-pc-select").innerHTML = state.pcs.map((p) => `<option value="${p.pc_id}" ${p.pc_id === targetPc ? "selected" : ""}>${p.pc_id} (${p.session ? "Dolu" : "Boş"})</option>`).join("");
+  $("#ms-pc-select").innerHTML = state.pcs.map((p) => `<option value="${esc(p.pc_id)}" ${p.pc_id === targetPc ? "selected" : ""}>${esc(p.pc_id)} (${p.session ? "Dolu" : "Boş"})</option>`).join("");
   $("#ms-pc-select-wrap").classList.toggle("hidden", mode === "extend");
   $("#ms-student-section").classList.toggle("hidden", mode === "extend");
   $("#ms-confirm").textContent = mode === "extend" ? "✓ Süreyi Ekle" : "✓ Onayla ve Başlat";
@@ -283,8 +283,10 @@ function openNotificationsModal() {
         extend_request: "SÜRE TALEBİ",
         usb_write_request: "USB YAZMA TALEBİ",
         wifi_request: "YETKİSİZ WI-FI / HOTSPOT",
+        help_request: "YARDIM / ARIZA",
         tamper_alert: "GÜVENLİK ALARMI",
       };
+      const hasEvidence = Boolean(p.evidence_b64);
       const identityBlock = isSess
         ? `<div class="notif-identity">
              <div class="id-name">${esc(p.student_name || n.title)}</div>
@@ -302,14 +304,28 @@ function openNotificationsModal() {
         </div>
         ${identityBlock}
         <div class="notif-actions">
-          ${n.type === "tamper_alert"
-            ? `<button class="btn btn-danger btn-sm" data-resolve="${esc(n.id)}" data-dec="dismissed">Alarmı Kapat</button>`
+          ${hasEvidence ? `<button class="btn btn-dark btn-sm" data-evidence-idx="${esc(n.id)}">Kanıtı Gör</button>` : ""}
+          ${n.type === "tamper_alert" || n.type === "help_request"
+            ? `<button class="btn btn-danger btn-sm" data-resolve="${esc(n.id)}" data-dec="dismissed">${n.type === "help_request" ? "İlgilenildi (Kapat)" : "Alarmı Kapat"}</button>`
             : `<button class="btn btn-dark btn-sm" data-resolve="${esc(n.id)}" data-dec="rejected">${n.type === "wifi_request" ? "Engelli Kalsın" : "Reddet"}</button>
                <button class="btn btn-cyan btn-sm" data-resolve="${esc(n.id)}" data-dec="approved">${isSess ? "Onayla ve Oturumu Aç" : n.type === "wifi_request" ? "Bu Oturumda İzin Ver" : "Onayla"}</button>`}
         </div>
       </div>
     `;
     }).join("");
+    list.querySelectorAll("[data-evidence-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const found = state.notifications.find((x) => String(x.id) === String(btn.dataset.evidenceIdx));
+        const b64 = found?.payload?.evidence_b64;
+        if (!b64) return;
+        openPromptModal(
+          `${found.pc_id} — Anti-Tamper Kanıt Ekran Görüntüsü`,
+          `<img src="data:image/jpeg;base64,${b64}" alt="Kanıt" style="width:100%;border-radius:10px;border:1px solid rgba(255,255,255,0.15);" />`,
+          async () => {}
+        );
+        $("#mp-confirm").textContent = "Tamam";
+      });
+    });
     list.querySelectorAll("[data-resolve]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         try {
@@ -493,11 +509,17 @@ async function loadStudents() {
 async function loadSettings() {
   const res = await api("/api/settings");
   const s = res.settings;
-  $("#set-pin").value = s.emergency_pin || "2026";
+  const isAdmin = state.operator?.role === "admin";
+  const pinInput = $("#set-pin");
+  pinInput.value = isAdmin ? (s.emergency_pin || "") : "";
+  pinInput.disabled = !isAdmin;
+  pinInput.placeholder = isAdmin ? "Acil yönetici PIN" : "Yalnızca Yönetici (Öğretmen) görüntüleyebilir";
   $("#set-watch-notice").value = s.screen_watch_notice_seconds || 3;
   $("#set-banned-apps").value = (s.banned_apps || []).join("\n");
   $("#set-allowed-wifis").value = (s.allowed_wifis || ["FATIH", "f@tih", "MEB"]).join("\n");
   $("#set-rules").value = (s.library_rules || []).join("\n");
+  if ($("#set-announcement")) $("#set-announcement").value = s.school_announcement || "";
+  if ($("#set-exempt-tools")) $("#set-exempt-tools").value = (s.tamper_exempt_tools || []).join("\n");
 }
 
 function connectWS() {
@@ -776,7 +798,7 @@ $("#btn-drawer-move").addEventListener("click", () => {
   if (!freePcs.length) { toast("Taşınacak boş bilgisayar yok", true); return; }
   openPromptModal(
     `${state.selectedPcId} — Başka PC'ye Taşı`,
-    `<label class="field"><span>Hedef Boş Bilgisayar</span><select id="move-target" class="select-dark">${freePcs.map((p) => `<option value="${p.pc_id}">${p.pc_id}</option>`).join("")}</select></label>`,
+    `<label class="field"><span>Hedef Boş Bilgisayar</span><select id="move-target" class="select-dark">${freePcs.map((p) => `<option value="${esc(p.pc_id)}">${esc(p.pc_id)}</option>`).join("")}</select></label>`,
     async () => {
       const target = $("#move-target").value;
       await api(`/api/pcs/${state.selectedPcId}/session/move`, { method: "POST", body: { target_pc_id: target } });
@@ -1107,13 +1129,35 @@ $("#settings-form").addEventListener("submit", async (e) => {
       banned_apps: $("#set-banned-apps").value.split("\n").map((x) => x.trim()).filter(Boolean),
       allowed_wifis: $("#set-allowed-wifis").value.split("\n").map((x) => x.trim()).filter(Boolean),
       library_rules: $("#set-rules").value.split("\n").map((x) => x.trim()).filter(Boolean),
+      school_announcement: $("#set-announcement") ? $("#set-announcement").value.trim() : "",
+      tamper_exempt_tools: $("#set-exempt-tools") ? $("#set-exempt-tools").value.split("\n").map((x) => x.trim()).filter(Boolean) : [],
     },
   });
   toast("Ayarlar kaydedildi ve bağlı tüm PC'lere iletildi");
 });
 
-function downloadReport(fmt) {
-  window.open(`/api/reports/export?format=${fmt}&token=${encodeURIComponent(state.token)}`, "_blank");
+async function downloadReport(fmt) {
+  try {
+    const res = await fetch(`/api/reports/export?format=${encodeURIComponent(fmt)}`, {
+      headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+    });
+    if (res.status === 401) {
+      logout();
+      return;
+    }
+    if (!res.ok) throw new Error(`Rapor indirilemedi (${res.status})`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fmt === "pdf" ? "aksu-kutuphane-rapor.pdf" : "aksu-kutuphane-rapor.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  } catch (err) {
+    toast(err.message || "Rapor indirilemedi", true);
+  }
 }
 $("#btn-export-csv").addEventListener("click", () => downloadReport("csv"));
 $("#btn-export-pdf").addEventListener("click", () => downloadReport("pdf"));

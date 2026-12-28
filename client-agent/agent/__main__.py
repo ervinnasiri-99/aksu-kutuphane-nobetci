@@ -14,8 +14,10 @@ if sys.platform == "win32":
         except Exception:
             pass
 
+from .hardening import get_agent_secret
 from .kiosk_ui import Window
 from .setup_ui import COMPUTERS, Setup
+from .ui_bridge import ElectronUIBridge, find_electron_launch_cmd
 from .ws_client import Client, discover, endpoint
 
 
@@ -38,6 +40,10 @@ def main():
     parser.add_argument(
         "--tamper-event", default="", help="Watchdog yeniden başlatma müdahale olayı"
     )
+    parser.add_argument(
+        "--ui", choices=("auto", "electron", "tk"), default=os.getenv("AKSU_UI", "auto"),
+        help="Arayüz motoru (auto: varsa Electron Liquid Glass, yoksa Tkinter)",
+    )
     args = parser.parse_args()
     pc = args.pc or ("PC-01" if args.demo or args.check or args.setup else None)
     if pc not in COMPUTERS:
@@ -54,9 +60,24 @@ def main():
                 pc,
                 args.allow_insecure,
             )
-            client = Client(pc, url, os.getenv("AKSU_AGENT_SECRET"), initial_tamper=args.tamper_event)
+            client = Client(pc, url, get_agent_secret(), initial_tamper=args.tamper_event)
         except ValueError as exc:
             parser.error(str(exc))
+
+    use_electron = (
+        not args.check
+        and (args.ui == "electron" or (args.ui == "auto" and find_electron_launch_cmd() is not None))
+    )
+    if use_electron:
+        bridge = ElectronUIBridge(
+            pc_id=pc,
+            client=client,
+            setup_mode=bool(args.setup),
+            server_hint=os.getenv("AKSU_SERVER", ""),
+        )
+        bridge.run()
+        return
+
     root = tk.Tk()
     if args.setup:
         setup = Setup(root, pc, os.getenv("AKSU_SERVER", ""))

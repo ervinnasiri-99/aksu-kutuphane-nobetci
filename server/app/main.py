@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+import logging
+import os
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -14,11 +16,23 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .auth import create_token, decode_token, get_current_operator, require_admin, verify_password
-from .config import ADMIN_UI_DIR, AGENT_SECRET, CRON_SECRET, SCHOOL_NAME
+from .auth import (
+    check_login_rate_limit,
+    clear_login_failures,
+    create_token,
+    decode_token,
+    get_current_operator,
+    record_login_failure,
+    require_admin,
+    verify_password,
+)
+from .config import ADMIN_UI_DIR, AGENT_SECRET, CRON_SECRET, SCHOOL_NAME, TOKEN_SECRET
+
+_log = logging.getLogger("aksu.api")
 from .db import Database, VAULT_MAX_FILE_BYTES, VAULT_MAX_TOTAL_BYTES
 from .importers import parse_student_file
 from .reports import export_sessions_csv, export_sessions_pdf, get_analytics_summary
+from .school_feed import get_school_news
 from .wol import send_wol
 from .ws_hub import Hub
 
@@ -109,6 +123,10 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if TOKEN_SECRET == "aksu-mtal-kutuphane-dev-secret-2026":
+            _log.warning("SECURITY: AKSU_TOKEN_SECRET varsayilan gelistirme degerinde. Uretimde degistirin.")
+        if AGENT_SECRET == "aksu-agent-shared-key-2026":
+            _log.warning("SECURITY: AKSU_AGENT_SECRET varsayilan gelistirme degerinde. Uretimde degistirin.")
         await hub.start()
         yield
         await hub.stop()
@@ -117,10 +135,12 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
     app.state.db = db
     app.state.hub = hub
 
+    cors_env = os.environ.get("AKSU_CORS_ORIGINS", "").strip()
+    cors_origins = [o.strip() for o in cors_env.split(",") if o.strip()] if cors_env else ["*"]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
+        allow_origins=cors_origins,
+        allow_credentials=bool(cors_env),
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -147,10 +167,16 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
 
     # ---------- Auth ----------
     @app.post("/api/auth/login")
-    async def login(req: LoginRequest):
-        op = db.get_operator_by_username(req.username.strip().lower())
+    async def login(req: LoginRequest, request: Request):
+        uname = req.username.strip().lower()
+        client_ip = request.client.host if request.client else "unknown"
+        rl_key = f"{uname}:{client_ip}"
+        check_login_rate_limit(rl_key)
+        op = db.get_operator_by_username(uname)
         if not op or not verify_password(req.password, op["password_hash"]):
+            record_login_failure(rl_key)
             raise HTTPException(status_code=401, detail="Kullanıcı adı veya şifre hatalı")
+        clear_login_failures(rl_key)
         token = create_token({"id": op["id"], "username": op["username"], "full_name": op["full_name"], "role": op["role"]})
         db.add_log("operator_login", f"{op['full_name']} ({op['role']}) giriş yaptı", operator_username=op["username"])
         return {
@@ -175,11 +201,17 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
         op = db.get_operator_by_username("nobetci")
         if not op or not op["active"]:
             raise HTTPException(status_code=404, detail="Nöbetçi hesabı bulunamadı.")
-        token = create_token({"sub": op["username"], "role": op["role"], "full_name": op["full_name"]})
+        token = create_token({
+            "id": op["id"],
+            "username": op["username"],
+            "sub": op["username"],
+            "role": op["role"],
+            "full_name": op["full_name"],
+        })
         db.add_log("login", f"{op['full_name']} yerel şifresiz nöbetçi girişi yaptı", operator_username=op["username"])
         return {
             "token": token,
-            "operator": {"username": op["username"], "full_name": op["full_name"], "role": op["role"]},
+            "operator": {"id": op["id"], "username": op["username"], "full_name": op["full_name"], "role": op["role"]},
         }
 
     @app.get("/api/auth/me")
@@ -657,8 +689,12 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
 
     # ---------- Settings & Operators (Admin Only) ----------
     @app.get("/api/settings")
-    async def get_settings(_op: Dict[str, Any] = Depends(get_current_operator)):
-        return {"settings": db.get_settings()}
+    async def get_settings(op: Dict[str, Any] = Depends(get_current_operator)):
+        data = db.get_settings()
+        data.pop("emergency_pin_hash", None)
+        if op.get("role") != "admin":
+            data.pop("emergency_pin", None)
+        return {"settings": data}
 
     @app.put("/api/settings")
     async def update_settings(updates: Dict[str, Any], op: Dict[str, Any] = Depends(require_admin)):
@@ -716,14 +752,25 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
                 mtype = msg.get("type")
                 target_pc = str(msg.get("pc_id") or "").strip()
                 if mtype == "remote_input" and target_pc:
+                    kind = str(msg.get("kind") or "")
+                    if kind not in ("move", "click", "dblclick", "wheel", "key"):
+                        continue
+                    pc_rec = await asyncio.to_thread(db.get_pc, target_pc)
+                    if not pc_rec or not pc_rec.get("watching_by"):
+                        continue
+                    try:
+                        nx = max(0.0, min(1.0, float(msg.get("x", 0))))
+                        ny = max(0.0, min(1.0, float(msg.get("y", 0))))
+                    except (TypeError, ValueError):
+                        continue
                     await hub.send_to_agent(target_pc, {
                         "type": "remote_input",
-                        "kind": msg.get("kind"),
-                        "x": msg.get("x", 0),
-                        "y": msg.get("y", 0),
-                        "button": msg.get("button", "left"),
-                        "delta": msg.get("delta", 0),
-                        "key": msg.get("key", ""),
+                        "kind": kind,
+                        "x": nx,
+                        "y": ny,
+                        "button": str(msg.get("button", "left"))[:12],
+                        "delta": int(msg.get("delta", 0)) if isinstance(msg.get("delta", 0), (int, float)) else 0,
+                        "key": str(msg.get("key", ""))[:32],
                         "ctrl": bool(msg.get("ctrl")),
                         "alt": bool(msg.get("alt")),
                     })
@@ -908,19 +955,35 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
                     db.add_log("wifi_unauthorized", f"{pc_id} MEB dışı Wi-Fi/Hotspot bağlantısı engellendi: {ssid}", pc_id=pc_id, severity="warning")
                     await hub.broadcast_admins({"type": "notification_new", "notification": notif})
 
+                elif mtype == "help_request":
+                    cat = str(msg.get("category") or "Yardım").strip()
+                    det = str(msg.get("detail") or "").strip()
+                    s_name = str(msg.get("student_name") or "").strip()
+                    title = f"{pc_id} — Yardım / Arıza Talebi ({cat})"
+                    detail = f"{s_name + ' — ' if s_name else ''}{det or 'Öğrenci nöbetçiden yardım istiyor.'}"
+                    notif = db.create_notification(
+                        pc_id, "help_request", title, detail=detail, severity="warning", payload=msg
+                    )
+                    db.add_log("help_request", detail, pc_id=pc_id, student_name=s_name, severity="warning")
+                    await hub.broadcast_admins({"type": "notification_new", "notification": notif})
+
                 elif mtype == "tamper_alert":
                     db.set_pc_field(pc_id, tamper_active=1)
                     s_name = msg.get("student_name", "")
                     detail = msg.get("detail", "İstemciye yetkisiz müdahale tespit edildi!")
+                    safe_meta = dict(msg)
+                    ev_b64 = str(safe_meta.get("evidence_b64") or "")
+                    if len(ev_b64) > 220_000:
+                        safe_meta.pop("evidence_b64", None)
                     notif = db.create_notification(
                         pc_id,
                         "tamper_alert",
                         f"ALARM: {pc_id} Müdahale Tespit Edildi!",
                         detail=f"{s_name + ' — ' if s_name else ''}{detail}",
                         severity="critical",
-                        payload=msg,
+                        payload=safe_meta,
                     )
-                    db.add_log("tamper_alert", detail, pc_id=pc_id, student_name=s_name, severity="critical", meta=msg)
+                    db.add_log("tamper_alert", detail, pc_id=pc_id, student_name=s_name, severity="critical", meta=safe_meta)
                     await hub.broadcast_pc_update(pc_id)
                     await hub.broadcast_admins({"type": "notification_new", "notification": notif})
 
@@ -941,17 +1004,26 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
                 await asyncio.to_thread(db.set_pc_online, pc_id, False)
                 await hub.broadcast_pc_update(pc_id)
 
-    # ---------- Health & Daily Supabase Keep-Alive ----------
+    # ---------- Health, School MEB Feed & Daily Supabase Keep-Alive ----------
     @app.get("/api/health")
     async def health():
         return {"ok": True, "backend": "postgres" if db.is_postgres else "sqlite"}
 
+    @app.get("/api/school-news")
+    async def school_news_endpoint(refresh: bool = False):
+        items = await asyncio.to_thread(get_school_news, 6, refresh)
+        return {"items": items, "source": "https://aksuucakbakim.meb.k12.tr"}
+
     @app.api_route("/api/internal/keepalive", methods=["GET", "POST"])
-    async def supabase_keepalive(authorization: str = Header(default="")):
+    async def supabase_keepalive(request: Request, authorization: str = Header(default="")):
         if CRON_SECRET:
             expected = f"Bearer {CRON_SECRET}"
             if not hmac.compare_digest(authorization.strip(), expected):
                 raise HTTPException(status_code=401, detail="Unauthorized")
+        else:
+            host = request.client.host if request.client else ""
+            if not _is_local_duty_host(host):
+                raise HTTPException(status_code=401, detail="CRON_SECRET yapılandırılmamış")
         ping = db.record_keepalive(source="vercel-schedule", note="daily keepalive")
         return {"ok": True, "ping": ping}
 
