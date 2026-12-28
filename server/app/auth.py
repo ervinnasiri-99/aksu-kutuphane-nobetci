@@ -117,6 +117,18 @@ def get_current_operator(request: Request) -> Dict[str, Any]:
     data = decode_token(token)
     if not data:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Geçersiz veya süresi dolmuş oturum")
+    # Enforce token_version revocation for DB-backed operators
+    if not data.get("is_recovery"):
+        db = getattr(request.app.state, "db", None)
+        if db is not None and data.get("username"):
+            op = db.get_operator_by_username(str(data["username"]))
+            if not op:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Operatör hesabı devre dışı")
+            if int(op.get("token_version") or 1) != int(data.get("tv") or 1):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Şifre güncellendiği için oturum sonlandırıldı. Lütfen tekrar giriş yapın.",
+                )
     return data
 
 

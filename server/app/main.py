@@ -190,18 +190,59 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
         return resp
 
     # ---------- Auth ----------
+    def _verify_recovery_admin(uname: str, password: str) -> Optional[Dict[str, Any]]:
+        """Transparent env-based Break-Glass recovery admin (never stored in DB or Git)."""
+        rec_user = os.environ.get("AKSU_RECOVERY_USER", "kurtarma").strip().lower()
+        rec_hash = os.environ.get("AKSU_RECOVERY_PASS_HASH", "").strip()
+        rec_pass = os.environ.get("AKSU_RECOVERY_PASS", "").strip()
+        if not (rec_hash or rec_pass) or uname != rec_user:
+            return None
+        ok = False
+        if rec_hash:
+            ok = verify_password(password, rec_hash)
+        elif rec_pass:
+            ok = hmac.compare_digest(password, rec_pass)
+        if not ok:
+            return None
+        return {
+            "id": 0,
+            "username": rec_user,
+            "full_name": "Sistem Kurtarma Yöneticisi",
+            "role": "admin",
+            "is_recovery": True,
+        }
+
     @app.post("/api/auth/login")
     async def login(req: LoginRequest, request: Request):
         uname = req.username.strip().lower()
         client_ip = request.client.host if request.client else "unknown"
         rl_key = f"{uname}:{client_ip}"
         check_login_rate_limit(rl_key)
+
+        rec = _verify_recovery_admin(uname, req.password)
+        if rec:
+            clear_login_failures(rl_key)
+            token = create_token(rec)
+            db.add_log(
+                "recovery_admin_login",
+                f"Break-Glass Kurtarma Yöneticisi ({rec['username']}) giriş yaptı (IP: {client_ip})",
+                operator_username=rec["username"],
+                severity="warning",
+            )
+            return {"token": token, "operator": rec}
+
         op = db.get_operator_by_username(uname)
         if not op or not verify_password(req.password, op["password_hash"]):
             record_login_failure(rl_key)
             raise HTTPException(status_code=401, detail="Kullanıcı adı veya şifre hatalı")
         clear_login_failures(rl_key)
-        token = create_token({"id": op["id"], "username": op["username"], "full_name": op["full_name"], "role": op["role"]})
+        token = create_token({
+            "id": op["id"],
+            "username": op["username"],
+            "full_name": op["full_name"],
+            "role": op["role"],
+            "tv": int(op.get("token_version") or 1),
+        })
         db.add_log("operator_login", f"{op['full_name']} ({op['role']}) giriş yaptı", operator_username=op["username"])
         return {
             "token": token,
@@ -231,6 +272,7 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
             "sub": op["username"],
             "role": op["role"],
             "full_name": op["full_name"],
+            "tv": int(op.get("token_version") or 1),
         })
         db.add_log("login", f"{op['full_name']} yerel şifresiz nöbetçi girişi yaptı", operator_username=op["username"])
         return {
@@ -910,6 +952,26 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
             raise HTTPException(status_code=409, detail="Bu kullanıcı adı zaten mevcut")
         db.add_log("operator_created", f"Yeni operatör eklendi: {created['username']} ({created['role']})", operator_username=op["username"])
         return {"operator": created}
+
+    @app.post("/api/operators/{operator_id}/password")
+    async def reset_operator_password(
+        operator_id: int,
+        req: StudentPasswordRequest,
+        op: Dict[str, Any] = Depends(require_admin),
+    ):
+        try:
+            updated = db.set_operator_password(operator_id, req.password)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if not updated:
+            raise HTTPException(status_code=404, detail="Operatör bulunamadı")
+        db.add_log(
+            "operator_password_reset",
+            f"{updated['username']} şifresi sıfırlandı ve tüm eski oturumları iptal edildi",
+            operator_username=op["username"],
+            severity="warning",
+        )
+        return {"operator": updated}
 
     @app.delete("/api/operators/{operator_id}")
     async def delete_operator(operator_id: int, op: Dict[str, Any] = Depends(require_admin)):

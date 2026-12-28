@@ -317,6 +317,7 @@ class Database:
                 "ALTER TABLE students ADD COLUMN tamper_strikes INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE pcs ADD COLUMN maintenance INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE pcs ADD COLUMN maintenance_note TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE operators ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1",
             ):
                 try:
                     conn.execute(alter_sql)
@@ -556,6 +557,29 @@ class Database:
         with self.connect() as conn:
             cur = conn.execute("DELETE FROM operators WHERE id = ? AND username != 'ogretmen'", (operator_id,))
             return cur.rowcount > 0
+
+    def set_operator_password(self, operator_id: int, new_password: str) -> Optional[Dict[str, Any]]:
+        pw = (new_password or "").strip()
+        if len(pw) < 4:
+            raise ValueError("Şifre en az 4 karakter olmalıdır.")
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE operators SET password_hash = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?",
+                (hash_password(pw), operator_id),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT id, username, full_name, role, active, token_version, created_at FROM operators WHERE id = ?",
+                (operator_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def set_operator_password_by_username(self, username: str, new_password: str) -> Optional[Dict[str, Any]]:
+        op = self.get_operator_by_username(username.strip().lower())
+        if not op:
+            return None
+        return self.set_operator_password(int(op["id"]), new_password)
 
     # ---------- Students ----------
     @staticmethod

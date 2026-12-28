@@ -397,4 +397,36 @@ def test_maintenance_ban_handover_waitlist_and_hardware_unplug(client: TestClien
     assert client.delete(f"/api/waitlist/{wid}", headers=duty_hdr).status_code == 200
 
 
+def test_break_glass_recovery_and_token_revocation(client: TestClient, monkeypatch):
+    # 1. Existing admin logs in (simulating a stolen token)
+    stolen_hdr = _login(client, "ogretmen", "aksu2026")
+    assert client.get("/api/auth/me", headers=stolen_hdr).status_code == 200
+
+    # 2. Configure env-based Break-Glass recovery admin
+    from app.auth import hash_password
+    monkeypatch.setenv("AKSU_RECOVERY_USER", "kurtarma")
+    monkeypatch.setenv("AKSU_RECOVERY_PASS_HASH", hash_password("SuperKurtarma2026!"))
+
+    # Recovery admin logs in transparently
+    rec_hdr = _login(client, "kurtarma", "SuperKurtarma2026!")
+    ops = client.get("/api/operators", headers=rec_hdr).json()["operators"]
+    ogretmen_id = next(o["id"] for o in ops if o["username"] == "ogretmen")
+
+    # 3. Recovery admin resets ogretmen password -> bumps token_version
+    reset_resp = client.post(
+        f"/api/operators/{ogretmen_id}/password",
+        headers=rec_hdr,
+        json={"password": "YeniGuvenliSifre2026"},
+    )
+    assert reset_resp.status_code == 200
+
+    # 4. Old stolen token MUST immediately fail with 401
+    assert client.get("/api/auth/me", headers=stolen_hdr).status_code == 401
+
+    # 5. New password works cleanly
+    new_hdr = _login(client, "ogretmen", "YeniGuvenliSifre2026")
+    assert client.get("/api/auth/me", headers=new_hdr).status_code == 200
+
+
+
 

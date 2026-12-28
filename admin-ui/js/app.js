@@ -557,9 +557,25 @@ async function loadStudents() {
     $("#operators-table tbody").innerHTML = ops.operators.map((o) => `
       <tr>
         <td>${esc(o.username)}</td><td>${esc(o.full_name)}</td><td>${o.role === "admin" ? "Yönetici" : "Nöbetçi"}</td>
-        <td>${o.username !== "ogretmen" ? `<button class="btn btn-danger-outline btn-sm" data-del-op="${esc(o.id)}">Sil</button>` : ""}</td>
+        <td class="row-gap">
+          <button class="btn btn-dark btn-sm" data-reset-op-pw="${esc(o.id)}" data-op-user="${esc(o.username)}" title="Şifreyi sıfırla ve bu hesabın tüm eski oturumlarını anında sonlandır">Şifre Sıfırla</button>
+          ${o.username !== "ogretmen" ? `<button class="btn btn-danger-outline btn-sm" data-del-op="${esc(o.id)}">Sil</button>` : ""}
+        </td>
       </tr>
     `).join("");
+    $$("[data-reset-op-pw]").forEach((b) => b.addEventListener("click", () => {
+      openPromptModal(
+        `${b.dataset.opUser} — Operatör Şifresi Sıfırla`,
+        `<div class="muted" style="font-size:12px;margin-bottom:8px;">Şifre sıfırlandığında bu hesabın tüm eski oturumları (çalınmış tokenlar dahil) anında iptal edilir.</div>
+         <label class="field"><span>Yeni Şifre (en az 4 karakter)</span><input id="op-pw-input" type="password" placeholder="Yeni şifre..." /></label>`,
+        async () => {
+          const pw = $("#op-pw-input").value.trim();
+          await api(`/api/operators/${b.dataset.resetOpPw}/password`, { method: "POST", body: { password: pw } });
+          toast(`${b.dataset.opUser} şifresi sıfırlandı ve eski oturumlar sonlandırıldı`);
+        }
+      );
+      $("#mp-confirm").textContent = "Şifreyi Sıfırla";
+    }));
     $$("[data-del-op]").forEach((b) => b.addEventListener("click", async () => {
       await api(`/api/operators/${b.dataset.delOp}`, { method: "DELETE" });
       toast("Operatör silindi");
