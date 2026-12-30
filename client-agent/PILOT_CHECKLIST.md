@@ -1,28 +1,30 @@
-# PC-01 saha testi • Aksu Kütüphane
+# İki masa saha testi • Aksu Kütüphane
 
-Tarih __________   İstemci sürümü __________   Sonuç ☐ Geçti  ☐ Bekliyor
+Tarih ________  Sürüm ________  Kaynak A ________  Hedef B ________  ☐ Geçti  ☐ Bekliyor
 
-PC-02 boş olmalı. Kurulum ve dosya aktarımı tamamlanınca örnek öğrenciyle deneyin. Yeniden başlatmadan önce açık belgeleri kaydedin. Her masada tek istemci çalışsın.
+[Çevrimdışı listeyi](Pilot-Kontrol.html) indirip tarayıcıda açın. **PC-01 ve PC-02 çalışma bilgisayarlarıdır.** PC-03–PC-08 arasından kurulumu ve aktarımları bitmiş, fiziksel olarak erişilebilen iki boş masa seçin. İki masa da hazır değilse burada durun. Açık belgeleri kaydedin. Örnek öğrenci kullanın.
 
-## 1 · Açılış ve bağlantı
+## 1 · Bağlantı ve oturum
 
-- [ ] PC-01 ve PC-02 panelde ayrı ve çevrimiçi. Demo kapalı. PC-01 öğrenci giriş ekranında.
-- [ ] PC-01’den 10 dakika isteyin ve panelden onaylayın. Yalnız PC-01 açıldı. Kalan süreyi not edin ________.
-- [ ] Yalnız PC-01’in ağını kısa süre kesin. Bağlantı kaybı algılanınca öğrenci bilgileri ekrandan kalktı. PC-02 etkilenmedi.
-- [ ] Ağı geri bağlayın. Yeni talep göndermeden aynı öğrenci ve sunucudaki kalan süre geri geldi. Çift oturum yok.
+- [ ] A ve B panelde ayrı ayrı çevrimiçi. Demo kapalı. İkisi de öğrenci giriş ekranında.
+- [ ] A üzerinden 10 dakika isteyin. Panelden onaylayın. Yalnız A açıldı. Kalan süre ________.
+- [ ] Yerinde, sadece A’nın ağını kısa süre ayırın. Bağlantı kaybı algılanınca öğrenci bilgileri kayboldu. B etkilenmedi.
+- [ ] Ağı geri bağlayın. Yeni talep oluşturmadan aynı oturum sunucudaki kalan süreyle döndü.
+- [ ] Sadece A’yı yeniden başlatın. İstemci ☐ otomatik ☐ elle açıldı. Etkin oturum döndü veya süre dolduysa giriş ekranı geldi.
 
-## 2 · Yeniden başlatma ve USB onayı
+## 2 · USB onayı
 
-- [ ] PC-01’i yeniden başlatın. Standart öğrenci hesabında istemciyi kontrol edin. Kendiliğinden açılmadıysa not edip elle açın. Süresi devam eden oturum aynı kalan süreyle döndü. Süre dolduysa giriş ekranı geldi.
-- [ ] Etkin oturumda USB yazma talebi gönderin. Panelden 1 dakika onaylayın. Sayaç göründü ve süre sonunda izin göstergesi kapandı. Öğrenci 1.2 yalnızca onayı gösterir. Windows yazma politikasını ayrıca doğrulayın.
+- [ ] A’da etkin oturum varken paneldeki USB düğmesini açın. 15 dakikalık sayaç göründü. Aynı düğmeyle erken kapatınca gösterge kayboldu.
+- [ ] Otomatik bitiş için 40 dakikalık örnek oturumda düğmeyle 15 dakika izin verin. Süre sonunda kendiliğinden kapandı. Erken kapatma bu adım yerine geçmez.
 
-## 3 · PC-01 → PC-02 taşıma
+Paneldeki doğrudan USB düğmesi 15 dakika, bildirimden onay 40 dakika verir. Öğrenci 1.2 yalnızca onayı gösterir. Windows yazma politikasını ayrıca doğrulayın.
 
-- [ ] PC-01’de yeni bir süre ve USB talebi oluşturun. İkisini de onaylamadan oturumu PC-02’ye taşıyın.
-- [ ] PC-01 giriş ekranına döndü. PC-02 aynı öğrenci ve kalan süreyle devam etti. USB izni aktarılmadı.
-- [ ] Panelde PC-01’in iki eski talebi bekleyenlerden kalktı. PC-02’den yeni bir süre talebi geldi.
-- [ ] Oturumu bitirip PC-01’i yeniden başlatın. İki masada da önceki öğrenci bilgileri görünmüyor ve oturum kapalı.
+## 3 · A’dan B’ye taşıma
 
-**Karar** Hata varsa diğer masalara geçmeden önce adımı ve gözlemi kaydedin. Parola, anahtar veya öğrenci bilgisi yazmayın.
+- [ ] A’dan yeni süre ve USB talepleri gönderin. İkisini de beklemede bırakın. Panelde **PC Taşı (Roaming)** ile B’yi seçin.
+- [ ] A giriş ekranına döndü. B aynı öğrenci ve kalan süreyle devam etti. Eski talepler kapandı. USB izni aktarılmadı.
+- [ ] B’den yeni süre talebi gönderin. Panelde doğru masaya geldi. Talebi reddedip örnek oturumu bitirin. İki masada da önceki öğrenci bilgileri görünmüyor.
+
+**Karar** Hata varsa yaygınlaştırmayı durdurun. Sadece masa, adım ve gözlem yazın. Parola, anahtar veya öğrenci bilgisi eklemeyin.
 
 Not ___________________________________________________________________
